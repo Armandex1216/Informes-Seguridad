@@ -64,3 +64,6 @@
 .numi{width:70px;border:1.5px solid var(--line);border-radius:8px;padding:5px 6px;font-size:12.5px;text-align:right}
 @media (max-width:1000px){.cols2{columns:1}}
 @media (max-width:860px){.g3,.g4{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+
+.toportal{display:block;margin:auto 12px 10px;padding:10px 12px;border-radius:12px;color:#d9d2c3;font-weight:700;font-size:13px;text-decoration:none;border:1px solid rgba(232,201,127,.25)}
+.toportal:hover{color:var(--gold2);border-color:var(--gold)}
