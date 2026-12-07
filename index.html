@@ -170,6 +170,12 @@
       <span class="lbl">Visitas que no suman horas hombre</span>
       <input id="cExcl" class="inp sm" placeholder="OSINERGMIN, SUNAFIL, …">
       <p class="small muted" style="margin:6px 0 14px">Fiscalizaciones de autoridades. Separa con comas.</p>
+      <span class="lbl">Inspecciones realizadas: planeadas repetidas</span>
+      <select id="cInspModo" class="inp sm"><option value="areaDia">Misma área y mismo día = 1 inspección (como sep–oct)</option><option value="area">Una por área en el mes (como jul–ago)</option></select>
+      <p class="small muted" style="margin:6px 0 10px">Se suman las inspecciones gerenciales (IGE) de los líderes de área: una por área y día.</p>
+      <span class="lbl">No cuentan como inspección gerencial</span>
+      <input id="cExclIGE" class="inp sm" placeholder="CARLOS BUSTAMANTE, JOSE ARANGO">
+      <p class="small muted" style="margin:6px 0 14px">Jefes de seguridad u otras personas cuyas IGE no se cuentan. Separa con comas.</p>
       <span class="lbl">RUC y nombre oficial de empresas (Anexo A)</span>
       <div class="cfgt" style="max-height:260px"><table class="tbl"><thead><tr><th>Nombre en el Anexo A</th><th>RUC</th><th></th></tr></thead><tbody id="cRucs"></tbody></table></div>
       <button class="btn btn-line small" id="cRucAdd" style="margin-top:8px">＋ Agregar empresa</button>

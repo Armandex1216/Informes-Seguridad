@@ -56,7 +56,7 @@ $('#fLogin').onsubmit = async e => {
 
 /* ================= Configuración ================= */
 const LS = 'inf-seg-cfg-v2';
-const DEF_MENSUAL = { rucs: {}, empresaMap: {}, excluirVisitas: M.EXCLUIR_VISITAS.slice(), firmantes: { PALLANCATA: { nombre: 'Carlos Bustamante Navarrete', cargo: 'Jefe de Seguridad Industrial' }, SELENE: { nombre: 'José Arango', cargo: 'Jefe de Seguridad Industrial' } }, poblacion: [20, 30, 45, 10, 70, 330, 24, 5, 14, 0, 2] };
+const DEF_MENSUAL = { rucs: {}, empresaMap: {}, excluirVisitas: M.EXCLUIR_VISITAS.slice(), inspModo: 'areaDia', excluirIGE: ['CARLOS BUSTAMANTE', 'JOSE ARANGO'], firmantes: { PALLANCATA: { nombre: 'Carlos Bustamante Navarrete', cargo: 'Jefe de Seguridad Industrial' }, SELENE: { nombre: 'José Arango', cargo: 'Jefe de Seguridad Industrial' } }, poblacion: [20, 30, 45, 10, 70, 330, 24, 5, 14, 0, 2] };
 function cfgDefault() { const d = JSON.parse(JSON.stringify(E.DEFAULT_CONFIG)); d.plazos = { ALTO: 1, MEDIO: 3, BAJO: 7 }; d.cortos = Object.assign({}, SM.CORTOS); d.mensual = JSON.parse(JSON.stringify(DEF_MENSUAL)); return d; }
 let cfg; try { cfg = JSON.parse(localStorage.getItem(LS)) || null; } catch (e) { cfg = null; }
 if (!cfg || cfg.version !== E.DEFAULT_CONFIG.version) cfg = cfgDefault();
@@ -84,6 +84,7 @@ function renderCfg() {
   const rucs = Object.assign({}, M.RUCS, cfg.mensual.rucs);
   $('#cRucs').innerHTML = Object.entries(rucs).sort((a, b) => a[0].localeCompare(b[0])).map(([k, v]) => '<tr><td><input data-rk="' + esc(k) + '" data-c="k" value="' + esc(k) + '"></td><td><input data-rk="' + esc(k) + '" data-c="v" value="' + esc(v) + '" inputmode="numeric"></td><td><button class="xbtn" data-rdel="' + esc(k) + '">✕</button></td></tr>').join('');
   $('#cExcl').value = cfg.mensual.excluirVisitas.join(', ');
+  $('#cInspModo').value = cfg.mensual.inspModo || 'areaDia'; $('#cExclIGE').value = (cfg.mensual.excluirIGE || []).join(', ');
   $('#cPob').innerHTML = M.CPI_AREAS.map(([n], i) => '<div><label class="small" for="pob' + i + '">' + esc(n) + '</label><input type="number" min="0" class="inp sm" id="pob' + i + '" data-pob="' + i + '" value="' + (cfg.mensual.poblacion[i] || 0) + '"></div>').join('');
 }
 $('#pTb').addEventListener('change', e => { const t = e.target; if (t.dataset.i == null) return; cfg.personasArea[+t.dataset.i][+t.dataset.c] = t.value.toUpperCase().trim(); guardar('personasArea'); sRefresh(); });
@@ -98,6 +99,8 @@ $('#cRucs').addEventListener('change', e => { const t = e.target, k = t.dataset.
   guardar('mensual'); renderCfg(); });
 $('#cRucs').addEventListener('click', e => { const k = e.target.dataset.rdel; if (k == null) return; cfg.mensual.rucs[k] = ''; guardar('mensual'); renderCfg(); });
 $('#cRucAdd').onclick = () => { cfg.mensual.rucs['NUEVA EMPRESA S.A.C.'] = ''; guardar('mensual'); renderCfg(); };
+$('#cInspModo').onchange = e => { cfg.mensual.inspModo = e.target.value; guardar('mensual'); for (const u of UNI) U(u).model = null; MS.listo = false; };
+$('#cExclIGE').onchange = e => { cfg.mensual.excluirIGE = e.target.value.split(',').map(x => x.trim().toUpperCase()).filter(Boolean); guardar('mensual'); for (const u of UNI) U(u).model = null; MS.listo = false; };
 $('#cExcl').onchange = e => { cfg.mensual.excluirVisitas = e.target.value.split(',').map(x => x.trim().toUpperCase()).filter(Boolean); guardar('mensual'); };
 $('#cPob').addEventListener('change', e => { const i = e.target.dataset.pob; if (i == null) return; cfg.mensual.poblacion[+i] = +e.target.value || 0; guardar('mensual'); if (MS.cpi) { recalcCPI(); if (MS.listo) renderCPI(); } });
 
@@ -397,6 +400,10 @@ async function mAddFiles_(list) {
       const full = XLSX.read(buf, { type: 'array' }); const rows = XLSX.utils.sheet_to_json(full.Sheets[full.SheetNames[0]], { defval: '', raw: true });
       const H = rows.length ? Object.keys(rows[0]).map(key) : [];
       if (H.includes('TIPO DE EVENTO') && H.includes('NIVEL DEL RIESGO')) { MS.sh.ce = { name: n, rows }; for (const u of UNI) U(u).eventos = null; usados.push(n); continue; }
+      if (H.includes('ESTADO IGE')) {
+        const prev = MS.sh.ige || { names: [], rows: [] }; if (!prev.names.includes(n)) { prev.names.push(n); prev.rows = prev.rows.concat(rows); }
+        MS.sh.ige = prev; usados.push(n); continue;
+      }
       if (H.some(h => h.startsWith('TIPO DE INSPECCION'))) {
         const prev = MS.sh.inp || { names: [], rows: [] }; if (!prev.names.includes(n)) { prev.names.push(n); prev.rows = prev.rows.concat(rows); }
         MS.sh.inp = prev; usados.push(n); continue;
@@ -430,7 +437,7 @@ function cargadosHTML() {
   const add = (q, n) => n && L.push([q, n]);
   add('Fuerza laboral Pallancata', P.fl && P.fl.name); add('Fuerza laboral Selene', S.fl && S.fl.name);
   sh.cpiAreas.forEach(c => add('CPI ' + (c.ix >= 0 ? M.CPI_AREAS[c.ix][0] : 'sin área'), c.name));
-  (sh.inp ? sh.inp.names : []).forEach(n => add('Inspecciones (INP)', n)); add('ConsultaEvento', sh.ce && sh.ce.name);
+  (sh.inp ? sh.inp.names : []).forEach(n => add('Inspecciones (INP)', n)); (sh.ige ? sh.ige.names : []).forEach(n => add('Inspecciones gerenciales (IGE)', n)); add('ConsultaEvento', sh.ce && sh.ce.name);
   add('Salud (Word)', sh.salud && sh.salud.name); add('Salud (PPT)', sh.ppt && sh.ppt.name);
   add('Anexos anteriores Pallancata', P.anexos && P.anexos.name); add('Anexos anteriores Selene', S.anexos && S.anexos.name);
   add('Indicadores anteriores Pallancata', P.indic && P.indic.name); add('Indicadores anteriores Selene', S.indic && S.indic.name);
@@ -452,6 +459,7 @@ function renderSlotsM() {
       slot('SEL', 'Fuerza laboral Selene', S.fl ? esc(S.fl.name) : 'Hojas: CIA, HC EECC, visitas y eventuales', !!S.fl, 'SELENE:fl', true)]) +
     g('📁 CPI · CPIs del mes <span class="tag ' + (nA >= 10 ? 'tag-ok' : 'tag-warn') + '">' + nA + ' de 10</span>' + (sh.cpiAreas.length ? ' <button class="linkbtn" data-unset="sh:cpiAreas">quitar todos</button>' : ''), [cpiGrid()], 'full') +
     g('📁 INDICADORES · Safety HOC', [slot('INP', 'Inspecciones (INPListaExcel)', sh.inp ? esc(sh.inp.names.join(', ')) + ' · ' + nf(sh.inp.rows.length) + ' inspecciones' : 'Exportación de inspecciones de Safety HOC', !!sh.inp, 'sh:inp', true),
+      slot('IGE', 'Inspecciones gerenciales (IGEListaExcel)', sh.ige ? esc(sh.ige.names.join(', ')) + ' · ' + nf(sh.ige.rows.length) + ' registros' : 'Exportación de IGE de Safety HOC del mes', !!sh.ige, 'sh:ige', true),
       slot('CE', 'ConsultaEvento del año', sh.ce ? esc(sh.ce.name) + ' · ' + nf(sh.ce.rows.length) + ' registros' : 'Todo el año: accidentes e incidentes del mes y control de acumulados', !!sh.ce, 'sh:ce', true)]) +
     g('📁 Informe de salud e higiene', [
       slot('W', 'Informe de salud (Word)', sh.salud ? esc(sh.salud.name) : 'Resumen, exámenes, capacitación, ausentismo y conclusiones', !!sh.salud, 'sh:salud', true),
@@ -461,7 +469,7 @@ function renderSlotsM() {
       slot('IND', 'Indicadores del mes anterior', [P.indic && 'Pallancata', S.indic && 'Selene'].filter(Boolean).join(' · ') || 'Si no, Supabase o la plantilla', !!(P.indic || S.indic)),
       slot('COF', 'CPI consolidado anterior', sh.cpiFinal ? esc(sh.cpiFinal.name) : 'Trae el historial de CPI del año', !!sh.cpiFinal, 'sh:cpiFinal')]);
   $('#mSlots').insertAdjacentHTML('beforeend', cargadosHTML());
-  const falta = []; if (!P.fl) falta.push('fuerza laboral de Pallancata'); if (!S.fl) falta.push('fuerza laboral de Selene'); if (nA < 10) falta.push((10 - nA) + ' CPI de área'); if (!sh.inp) falta.push('INPListaExcel'); if (!sh.ce) falta.push('ConsultaEvento del año'); if (!sh.salud) falta.push('informe de salud (Word)'); if (!sh.ppt) falta.push('PPT de salud e higiene');
+  const falta = []; if (!P.fl) falta.push('fuerza laboral de Pallancata'); if (!S.fl) falta.push('fuerza laboral de Selene'); if (nA < 10) falta.push((10 - nA) + ' CPI de área'); if (!sh.inp) falta.push('INPListaExcel'); if (!sh.ige) falta.push('IGEListaExcel'); if (!sh.ce) falta.push('ConsultaEvento del año'); if (!sh.salud) falta.push('informe de salud (Word)'); if (!sh.ppt) falta.push('PPT de salud e higiene');
   $('#mGo1').disabled = falta.length > 0;
   $('#mGoIgual').classList.toggle('hide', !falta.length || !(P.fl || S.fl));
   if (nA < 10) falta.splice(falta.findIndex(x => /CPI de área/.test(x)), 1, 'CPI de ' + M.CPI_REQ.filter(i => !okIx.has(i)).map(i => M.CPI_AREAS[i][0]).join(', '));
@@ -552,10 +560,13 @@ async function calcUnidad(u) {
     if (g) { if (!MS.sh.ce) X.eventos = g; else for (const e of X.eventos) { const o = g.find(x => x.codigo === e.codigo); if (o) Object.assign(e, { clase: o.clase, empresa: o.empresa, tipoTabla: o.tipoTabla, dias: o.dias }); } }
   }
   X.model = M.construirMes(u, MS.anio, MS.mes, { fl: X.fl, previo, eventos: X.eventos }, cfgMensual(u));
-  const ins = MS.sh.inp ? M.inspecciones(MS.sh.inp.rows, u, MS.anio, MS.mes) : { lista: [], observacionesLista: [], realizadas: 0, observaciones: 0, levantadas: 0, enProceso: 0 };
+  const hayInsp = !!(MS.sh.inp || MS.sh.ige);
+  const ins = hayInsp ? M.inspeccionesMes(MS.sh.inp ? MS.sh.inp.rows : [], MS.sh.ige ? MS.sh.ige.rows : [], u, MS.anio, MS.mes, { modo: cfg.mensual.inspModo, excluir: cfg.mensual.excluirIGE })
+    : { lista: [], observacionesLista: [], realizadas: 0, observaciones: 0, levantadas: 0, enProceso: 0, detalle: null };
+  X.inspDet = ins.detalle;
   const gi = X.guardado && X.guardado.insp;
   X.inspObs = ins.observacionesLista; X.clases = Object.assign({}, (X.guardado && X.guardado.clases) || {}, X.clases || {});
-  X.insp = MS.sh.inp ? Object.assign({ realizadas: ins.realizadas, observaciones: ins.observaciones }, M.conteoClases(X.inspObs, X.clases)) : Object.assign({ realizadas: 0, observaciones: 0, A: 0, M: 0, B: 0, levA: 0, procA: 0, levM: 0, procM: 0, levB: 0, procB: 0 }, gi || {});
+  X.insp = hayInsp ? Object.assign({ realizadas: ins.realizadas, observaciones: ins.observaciones }, M.conteoClases(X.inspObs, X.clases)) : Object.assign({ realizadas: 0, observaciones: 0, A: 0, M: 0, B: 0, levA: 0, procA: 0, levM: 0, procM: 0, levB: 0, procB: 0 }, gi || {});
   X.inspLista = ins.lista;
   if (X.anexo30.length !== X.eventos.filter(e => e.clase === 'ATP').length) syncA30(u);
 }
@@ -629,7 +640,9 @@ function renderRevision() {
   if (X.difPrevios && X.difPrevios.length) w.push('Los Indicadores y los Anexos del mes anterior no suman lo mismo en el año (enero a ' + M.mesCap(MS.mes - 1) + '): ' + X.difPrevios.join(' · ') + '. El informe de este mes arrastra esos valores: corrige el archivo anterior y vuelve a cargarlo.');
   if (MS.cpi && MS.cpi.resultado == null) w.push('No hay CPI de áreas para este mes: carga los CPI o escribe el resultado a mano.');
   if (!MS.sh.ce) w.push('Falta el ConsultaEvento del año: los accidentes e incidentes del mes no se cargaron.');
-  if (!MS.sh.inp) w.push('Sin INPListaExcel: las inspecciones quedan en cero (puedes escribirlas a mano).');
+  if (!MS.sh.inp) w.push('Sin INPListaExcel: las inspecciones planeadas quedan en cero (puedes escribirlas a mano).');
+  if (!MS.sh.ige) w.push('Sin IGEListaExcel: no se suman las inspecciones gerenciales de los líderes de área.');
+  if (MS.sh.inp && X.inspDet && !X.inspDet.planeadasFilas) w.push(M.UNIDADES[MS.unidad].nombre + ' no tiene inspecciones planeadas en el INP de ' + M.mesCap(MS.mes) + '. Si se hicieron en formato físico, escribe a mano las inspecciones y observaciones.');
   const otroMes = MS.sh.cpiAreas.filter(c => c.mesN && c.mesN !== MS.mes);
   if (otroMes.length) w.push('CPI de otro mes: ' + otroMes.map(c => c.area + ' (' + c.mes + ')').join(', ') + '. Carga los CPI de ' + M.mesCap(MS.mes) + '.');
   const ev = X.eventos.filter(e => e.clase === 'ATP' && !e.dias); if (ev.length) w.push(ev.length + ' accidente(s) con tiempo perdido sin días perdidos: escríbelos para el índice de severidad.');
@@ -683,18 +696,25 @@ function renderA30() {
     { k: 'lesion', l: 'Clasificación de lesión (Tabla 6)' }, { k: 'diasPerdidos', l: 'Días perdidos' }, { k: 'incapacidad', l: 'Incapacidad (H)' }, { k: 'ocupacion', l: 'Ocupación (Tabla 3)' }, { k: 'remuneracion', l: 'Remuneración diaria S/.' }], { titulo: 'ATP' });
 }
 function renderInsp() {
-  const X = U(), i = X.insp; const f = (k, l) => '<div><label class="small" for="in_' + k + '">' + l + '</label><input type="number" min="0" class="inp sm" id="in_' + k + '" data-in="' + k + '" value="' + (i[k] || 0) + '"></div>';
-  $('#mInsInfo').textContent = MS.sh.inp ? X.inspLista.length + ' planeadas en ' + new Set(X.inspLista.map(x => key(x.area))).size + ' áreas (se cuenta 1 por área) · ' + X.inspObs.length + ' observaciones (celda PROBLEMA)' : 'sin INPListaExcel';
-  const tabla = X.inspObs.length ? '<span class="lbl" style="margin-top:12px">Clase de cada observación <small class="muted" style="text-transform:none;letter-spacing:0">el INP no la trae · por defecto B</small></span>' +
-    '<div class="row" style="gap:6px;margin-bottom:6px"><button class="btn btn-line mini" data-todas="B">Todas B</button><button class="btn btn-line mini" data-todas="M">Todas M</button></div>' +
-    '<div class="tscroll" style="max-height:340px"><table class="tbl tsm"><thead><tr><th>Inspección</th><th>Observación</th><th>Estado</th><th>Clase</th></tr></thead><tbody>' +
-    X.inspObs.map(o => { const c = X.clases[o.id] || 'B'; return '<tr><td><b>' + esc(o.codigo.replace(/^.*-(\d+)$/, '$1')) + '</b><br><small>' + esc(o.area) + '</small></td><td><small>' + o.n + '. ' + esc(o.texto.slice(0, 160)) + '</small></td><td>' + (o.cerrada ? '<span class="tag tag-ok">levantada</span>' : '<span class="tag tag-warn">en proceso</span>') + '</td><td><div class="seg segs" role="group">' +
+  const X = U(), i = X.insp, d = X.inspDet; const f = (k, l) => '<div><label class="small" for="in_' + k + '">' + l + '</label><input type="number" min="0" class="inp sm" id="in_' + k + '" data-in="' + k + '" value="' + (i[k] || 0) + '"></div>';
+  $('#mInsInfo').textContent = d ? d.planeadasCuentan + ' planeadas (' + d.planeadasFilas + ' registros, ' + (cfg.mensual.inspModo === 'area' ? 'una por área' : 'misma área y día = 1') + ') + ' + d.igeCuentan + ' gerenciales (' + d.igeFilas + ' registros' + (d.igeExcluidas ? ', ' + d.igeExcluidas + ' del jefe de seguridad no cuentan' : '') + ') · ' + X.inspObs.length + ' observaciones' : 'sin INPListaExcel ni IGEListaExcel';
+  const lst = X.inspLista || [];
+  const tablaInsp = lst.length ? '<details style="margin-top:10px"><summary class="small" style="cursor:pointer">Ver las ' + lst.length + ' inspecciones del Safety HOC y cuáles se cuentan</summary><div class="tscroll" style="max-height:260px"><table class="tbl tsm"><thead><tr><th>Fecha</th><th>Tipo</th><th>Área</th><th>Inspector</th><th class="n">Obs.</th><th>¿Cuenta?</th></tr></thead><tbody>' +
+    lst.slice().sort((a, b) => (M.parseD(a.fecha) || 0) - (M.parseD(b.fecha) || 0)).map(x => '<tr><td>' + esc(x.fecha) + '</td><td>' + (x.fuente === 'IGE' ? 'Gerencial' : 'Planeada') + '</td><td>' + esc(x.area) + (x.sector ? '<br><small>' + esc(x.sector) + '</small>' : '') + '</td><td><small>' + esc(x.por.split('\n')[0]) + '</small></td><td class="n">' + x.obs + '</td><td>' +
+      (x.excluida ? '<span class="tag tag-warn">no (jefe de seguridad)</span>' : x.cuenta ? '<span class="tag tag-ok">sí</span>' : '<span class="tag">junto con la anterior</span>') + '</td></tr>').join('') + '</tbody></table></div></details>' : '';
+  const nAuto = X.inspObs.filter(o => !X.clases[o.id]).length;
+  const tabla = X.inspObs.length ? '<span class="lbl" style="margin-top:12px">Clase de cada observación <small class="muted" style="text-transform:none;letter-spacing:0">automática según el peligro · ' + nAuto + ' de ' + X.inspObs.length + ' en automático · puedes cambiar cualquiera</small></span>' +
+    '<div class="row" style="gap:6px;margin-bottom:6px;flex-wrap:wrap"><button class="btn btn-line mini" data-todas="AUTO">Volver todas a automático</button><span class="small muted">A: puede causar muerte o lesión grave · M: lesión con tiempo perdido · B: orden, señalización, documentos</span></div>' +
+    '<div class="tscroll" style="max-height:380px"><table class="tbl tsm"><thead><tr><th>Inspección</th><th>Observación</th><th>Estado</th><th>Clase</th></tr></thead><tbody>' +
+    X.inspObs.map(o => { const man = X.clases[o.id]; const c = man || o.auto; return '<tr><td><b>' + esc(o.codigo.replace(/^.*-(\d+)$/, '$1')) + '</b> <small>' + (o.fuente === 'IGE' ? 'IGE' : 'INP') + '</small><br><small>' + esc(o.area) + '</small></td><td><small>' + o.n + '. ' + esc(o.texto.slice(0, 170)) + '</small><br><small class="muted">' + (man && man !== o.auto ? 'cambiada a mano · automático: ' + o.auto + ' (' + esc(o.motivo) + ')' : esc(o.motivo)) + '</small></td><td>' + (o.cerrada ? '<span class="tag tag-ok">levantada</span>' : '<span class="tag tag-warn">en proceso</span>') + '</td><td><div class="segs">' +
       ['A', 'M', 'B'].map(k => '<button data-cl="' + esc(o.id) + '" data-v="' + k + '" class="' + (c === k ? 'on' : '') + '">' + k + '</button>').join('') + '</div></td></tr>'; }).join('') + '</tbody></table></div>' : '';
-  soltarFoco($('#mIns')); $('#mIns').innerHTML = '<div class="g3">' + f('realizadas', 'Inspecciones realizadas') + f('observaciones', 'N° de observaciones') + '<div></div>' + f('A', 'Clase A') + f('M', 'Clase M') + f('B', 'Clase B') + f('levA', 'A levantadas') + f('levM', 'M levantadas') + f('levB', 'B levantadas') + f('procA', 'A en proceso') + f('procM', 'M en proceso') + f('procB', 'B en proceso') + '</div>' + tabla;
+  soltarFoco($('#mIns')); $('#mIns').innerHTML = '<div class="g3">' + f('realizadas', 'Inspecciones realizadas') + f('observaciones', 'N° de observaciones') + '<div></div>' + f('A', 'Clase A') + f('M', 'Clase M') + f('B', 'Clase B') + f('levA', 'A levantadas') + f('levM', 'M levantadas') + f('levB', 'B levantadas') + f('procA', 'A en proceso') + f('procM', 'M en proceso') + f('procB', 'B en proceso') + '</div>' + tablaInsp + tabla;
 }
 $('#mIns').addEventListener('click', e => {
   const X = U(); const b = e.target.closest('[data-cl],[data-todas]'); if (!b) return;
-  if (b.dataset.todas) X.inspObs.forEach(o => X.clases[o.id] = b.dataset.todas); else X.clases[b.dataset.cl] = b.dataset.v;
+  if (b.dataset.todas === 'AUTO') X.inspObs.forEach(o => { delete X.clases[o.id]; });
+  else if (b.dataset.todas) X.inspObs.forEach(o => X.clases[o.id] = b.dataset.todas);
+  else { const o = X.inspObs.find(x => x.id === b.dataset.cl); if (o && b.dataset.v === o.auto) delete X.clases[b.dataset.cl]; else X.clases[b.dataset.cl] = b.dataset.v; }
   Object.assign(X.insp, M.conteoClases(X.inspObs, X.clases)); renderInsp();
 });
 $('#mIns').addEventListener('input', e => { const k = e.target.dataset.in; if (!k) return; U().insp[k] = +e.target.value || 0; });

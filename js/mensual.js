@@ -329,10 +329,80 @@ function inspecciones(rows, unidadId, year, month) {
   lst.forEach(x => { x.repetida = lst.findIndex(y => key(y.area) === key(x.area)) !== lst.indexOf(x); });
   return { lista: lst, observacionesLista: obsLista, realizadas: areas.length, inspeccionesTotal: lst.length, areas, observaciones: obs, levantadas: lev, enProceso: obs - lev };
 }
+/* ---------- Clasificación automática del peligro (A / M / B) ----------
+   Criterio: severidad potencial de la observación.
+   A = puede causar muerte o lesión grave (rocas, caídas de altura/borde, energía eléctrica expuesta,
+       espacios confinados y gases, explosivos, equipo pesado en maniobra de riesgo, carga suspendida).
+   M = puede causar lesión con tiempo perdido o daño moderado (guardas, herramientas y equipos defectuosos,
+       EPP, sustancias químicas, extintores, tropiezos y caídas al mismo nivel, objetos que pueden caer).
+   B = orden y limpieza, señalización, rotulado, documentos, residuos e infraestructura menor.
+   Se revisa en orden A → M; si no coincide nada, B. La persona puede cambiar cualquier clase. */
+const REGLAS_PELIGRO = [
+  ['A', 'Desprendimiento de rocas', /ROCA(S)? (COLGADA|SUELTA|SOBRE)|DESPRENDIMIENTO DE ROCA|CAIDA DE ROCA|SOSTENIMIENTO|DESATADO|PLANCHON/],
+  ['A', 'Caída a distinto nivel', /DISTINTO NIVEL|DIFERENTE NIVEL|CAIDA(S)? A DESNIVEL|BORDE DE (TALUD|EXCAVACION|PLATAFORMA)|SIN (BARANDA|BARANDAS|PARAPETO|LINEA DE VIDA|ARNES)|TRABAJO(S)? EN ALTURA|ABERTURA EN (EL )?PISO|ESPACIOS? VACIOS? AL COSTADO/],
+  ['A', 'Energía eléctrica expuesta', /CABLE(S)? (DE ENERGIA |ELECTRICO(S)? |SUELTOS )?EXPUESTO|CONEXION(ES)? EXPUESTA|PUNTO DE CONEXION EXPUESTO|CORTO ?CIRCUITO|EMPALME(S)? (EXPUESTO|SIN AISLA)|TABLERO (ELECTRICO )?(SIN TAPA|ABIERTO|EN EL PISO)|RIESGO DE CONTACTO|BLOQUEO Y ETIQUETADO|SIN BLOQUEO|ENERGIA(S)? PELIGROSA|ALTA TENSION|ELECTROCUCION/],
+  ['A', 'Espacio confinado / gases', /ESPACIO(S)? CONFINADO|GASES TOXICO|INTOXICACION|MONOXIDO|ATMOSFERA|DEFICIENCIA DE OXIGENO/],
+  ['A', 'Explosivos', /EXPLOSIVO|VOLADURA|POLVORIN|DETONADOR|TIRO CORTADO|TIRO FALLADO/],
+  ['A', 'Equipo pesado en maniobra de riesgo', /(VOLQUETE|EXCAVADORA|TRACTOR|CARGADOR|SCOOP|CAMION).{0,80}(DESNIVEL|TALUD|CUESTA|MANIOBRA|SIN (VIGIA|ILUMINACION))/],
+  ['A', 'Carga suspendida / izaje', /CARGA SUSPENDIDA|IZAJE|ESLINGA|GRUA/],
+  ['M', 'Partes móviles sin guarda', /\bGUARDAS?\b|HOMBRE MUERTO|PARTES MOVILES|FAJA(S)? SIN/],
+  ['M', 'Herramientas o equipos defectuosos', /DISCO DE (CORTE|DESBASTE)|AMOLADORA|HERRAMIENTA(S)? (MANUAL(ES)? )?(DEFECTUOSA|DESGASTADA|HECHIZA|EN MAL ESTADO)|INTERRUPTOR EN MAL ESTADO|TOMACORRIENTE|ENCHUFE|EXTENSION(ES)? (ELECTRICA|EN MAL)|ESTUFA|CALEFACTOR|BLOQUE RETRACTIL|DRIZA|ESCALERA/],
+  ['M', 'Equipo de protección personal', /\bEPP|RESPIRADOR|CASCO|LENTES DE SEGURIDAD|GUANTES|PROTECCION (AUDITIVA|RESPIRATORIA)|POLUCION|POLVO/],
+  ['M', 'Sustancias químicas / derrames', /QUIMIC|NFPA|MSDS|HOJA(S)? DE (DATOS DE )?SEGURIDAD|DERRAME|ANTIDERRAME|COMBUSTIBLE|ACEITE|CIANURO|ACIDO|REACTIVO|INFLAMABLE/],
+  ['M', 'Emergencias / extintores', /EXTINTOR|LAVA ?OJOS|DUCHA DE EMERGENCIA|BOTIQUIN|CAMILLA|LUZ DE EMERGENCIA|LUCES DE EMERGENCIA|RUTA DE EVACUACION/],
+  ['M', 'Caídas al mismo nivel / tropiezos', /MISMO NIVEL|TROPIEZO|DESNIVEL|PISO (IRREGULAR|LEVANTADO|RESBALADIZO|MOJADO)|TERRENO IRREGULAR|PELDANO|ACCESO (PEATONAL )?(OBSTRUIDO|EN MAL ESTADO|SIN PASOS)|OBSTRUYE (EL )?ACCESO|SIN ILUMINACION|DEFICIENCIA DE ILUMINACION|INSUFICIENTE ILUMINACION|ILUMINACION (DEFICIENTE|INSUFICIENTE)/],
+  ['M', 'Objetos que pueden caer o cortar', /SIN (SUJECION|ASEGURAR)|APILAD|APILAMIENTO|DESPRENDID|RIESGO DE CAIDA DE (MATERIAL|OBJETO)|FILOS|PUNZOCORTANTE|CLAVOS EXPUESTOS|VIDRIO|ALAMBRES? (CORTADO|EXPUESTO)/],
+  ['M', 'Vías y tránsito vehicular', /MURO DE SEGURIDAD|BERMA DE SEGURIDAD|TRANSITO (DE EQUIPOS|VEHICULAR)|PASE PEATONAL|SIN VIGIA|\bCONOS?\b|\bTACOS\b|SENALIZACION REFLECTIVA/]
+];
+function clasificarObservacion(texto) {
+  const k = key(texto);
+  for (const [c, motivo, re] of REGLAS_PELIGRO) if (re.test(k)) return { clase: c, motivo };
+  return { clase: 'B', motivo: 'Orden, señalización, documentos o infraestructura menor' };
+}
+
+/* ---------- Inspecciones del mes: planeadas (INP) + gerenciales de los líderes (IGE) ----------
+   - Planeadas: varias filas de la misma área el mismo día son una inspección (modo 'areaDia');
+     con modo 'area' se cuenta una por área en el mes.
+   - Gerenciales: una por área y día, sin las de las personas excluidas (jefe de seguridad).
+   - Observaciones: todas las de las inspecciones que se cuentan; levantada = "Cerrado" en ESTADO PLAN ACCIÓN. */
+function inspeccionesMes(inpRows, igeRows, unidadId, year, month, opts) {
+  opts = opts || {}; const modo = opts.modo === 'area' ? 'area' : 'areaDia';
+  const excl = (opts.excluir || []).map(key).filter(Boolean);
+  const U = UNIDADES[unidadId]; const g = (o, k) => { for (const x in o) if (key(x) === key(k)) return o[x]; return ''; };
+  const lines = s => String(s || '').replace(/\r/g, '').split('\n').map(x => x.trim()).filter(x => /^\d+\s*[.)-]/.test(x)).map(x => ({ n: +x.match(/^\d+/)[0], texto: x.replace(/^\d+\s*[.)-]\s*/, '') }));
+  const enMes = r => { const d = parseD(g(r, 'FECHA INSPECCION')); return d && d.getUTCFullYear() === year && d.getUTCMonth() + 1 === month; };
+  const deUnidad = r => key(g(r, 'UNIDAD/DEPENDENCIA')) === key(U.hoc);
+  const excluido = por => { const k = key(por); return excl.find(e => e.split(' ').filter(Boolean).every(w => k.includes(w))) || null; };
+  const lista = [], obsLista = [];
+  const add = (r, fuente) => {
+    const codigo = clean(g(r, 'CODIGO')), area = clean(g(r, 'AREA INSPECCIONADA')), fecha = clean(g(r, 'FECHA INSPECCION')), por = clean(g(r, 'INSPECCIONADO POR'));
+    const ex = fuente === 'IGE' ? excluido(por) : null;
+    const obs = lines(g(r, 'PROBLEMA')), est = lines(g(r, 'ESTADO PLAN ACCION'));
+    const cerradaInsp = /CERRAD|FECHAD/.test(key(g(r, 'ESTADO')) + ' ' + key(g(r, 'ESTADO IGE')));
+    const it = { codigo, fuente, area, fecha, por, sector: clean(g(r, 'SECTOR')), tipo: clean(g(r, 'TIPO DE INSPECCION PLANEADA') || g(r, 'INSPECCION SOBRE')), obs: obs.length, excluida: ex, cerradas: 0 };
+    if (!ex) obs.forEach((o, i) => { const e = est.find(x => x.n === o.n) || est[i]; const cerrada = e ? /CERRAD|FECHAD/.test(key(e.texto)) : cerradaInsp;
+      const c = clasificarObservacion(o.texto); if (cerrada) it.cerradas++;
+      obsLista.push({ id: codigo + '#' + o.n, codigo, fuente, area, n: o.n, texto: o.texto, cerrada, auto: c.clase, motivo: c.motivo }); });
+    lista.push(it);
+  };
+  (inpRows || []).filter(r => deUnidad(r) && /PLANEADA/.test(key(g(r, 'TIPO DE INSPECCION'))) && enMes(r)).forEach(r => add(r, 'PLANEADA'));
+  (igeRows || []).filter(r => deUnidad(r) && enMes(r)).forEach(r => add(r, 'IGE'));
+  // agrupar: planeadas por área+día (o área); gerenciales por área+día
+  const grupos = new Map();
+  for (const it of lista) { if (it.excluida) continue;
+    const k = it.fuente + '|' + key(it.area) + (it.fuente === 'PLANEADA' && modo === 'area' ? '' : '|' + it.fecha);
+    if (!grupos.has(k)) { grupos.set(k, it); it.cuenta = true; } else { it.cuenta = false; it.agrupadaCon = grupos.get(k).codigo; } }
+  const planeadas = lista.filter(x => x.fuente === 'PLANEADA'), ige = lista.filter(x => x.fuente === 'IGE');
+  const obs = obsLista.length, lev = obsLista.filter(x => x.cerrada).length;
+  return { lista, observacionesLista: obsLista, modo,
+    realizadas: lista.filter(x => x.cuenta).length,
+    detalle: { planeadasFilas: planeadas.length, planeadasCuentan: planeadas.filter(x => x.cuenta).length, igeFilas: ige.length, igeExcluidas: ige.filter(x => x.excluida).length, igeCuentan: ige.filter(x => x.cuenta).length },
+    observaciones: obs, levantadas: lev, enProceso: obs - lev };
+}
 /* conteos por clase a partir de la clasificación de cada observación ({id: 'A'|'M'|'B'}) */
 function conteoClases(obsLista, clases) {
   const r = { A: 0, M: 0, B: 0, levA: 0, levM: 0, levB: 0, procA: 0, procM: 0, procB: 0 };
-  for (const o of obsLista) { const c = (clases && clases[o.id]) || 'B'; r[c]++; if (o.cerrada) r['lev' + c]++; else r['proc' + c]++; }
+  for (const o of obsLista) { const c = (clases && clases[o.id]) || o.auto || 'B'; r[c]++; if (o.cerrada) r['lev' + c]++; else r['proc' + c]++; }
   return r;
 }
 /* incidentes/accidentes del año hasta el mes, por clase (para cruzar con los acumulados) */
@@ -482,6 +552,6 @@ function construirMes(unidadId, year, month, ent, cfg) {
 }
 
 const api = { RUCS, EXCLUIR_VISITAS, MESES, mesNom, mesCap, diasMes, UNIDADES, TITULAR, CLASES, CPI_AREAS, COLS16, key, clean, num, parseD, deptoDe, clasificar, score, matchEmpresa, esTitular,
-  leerFuerzaLaboral, anexoA, horasHombre, leerAnexosPrevios, eventosMes, eventosAnio, inspecciones, conteoClases, leerIndicadoresPrevios, acumuladoPrevio, compararPrevios, leerCpiArea, leerCpiFinal, areaCpiIdx, esCpiArea, areaDeNombre, mesDeTexto, hojaMesCpi, CPI_REQ, cpiPonderado, totales28, construirMes, aoaOf, findSheet };
+  leerFuerzaLaboral, anexoA, horasHombre, leerAnexosPrevios, eventosMes, eventosAnio, inspecciones, conteoClases, inspeccionesMes, clasificarObservacion, REGLAS_PELIGRO, leerIndicadoresPrevios, acumuladoPrevio, compararPrevios, leerCpiArea, leerCpiFinal, areaCpiIdx, esCpiArea, areaDeNombre, mesDeTexto, hojaMesCpi, CPI_REQ, cpiPonderado, totales28, construirMes, aoaOf, findSheet };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Mensual = api;
 })(typeof window !== 'undefined' ? window : globalThis);
