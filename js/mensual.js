@@ -402,6 +402,26 @@ function leerCpiFinal(XLSX, wb) {
   return out;
 }
 
+/* ---------- Control: Indicadores del mes anterior vs Anexos del mes anterior ---------- */
+// suma de enero..hasta en el archivo de Indicadores (filas 4 leves, 5 ATP, 6 mortales, 7 días; incidentes en C14..C25)
+function leerIndicadoresPrevios(XLSX, wb, hasta) {
+  const a = aoaOf(XLSX, wb.Sheets[wb.SheetNames[0]]); const n = v => typeof v === 'number' ? v : num(v);
+  const fila = r => { let t = 0; for (let m = 1; m <= hasta; m++) t += n((a[r - 1] || [])[1 + m]); return t; };
+  let inc = 0; for (let m = 1; m <= hasta; m++) inc += n((a[12 + m] || [])[2]);
+  return { leve: fila(4), incap: fila(5), mortal: fila(6), dias: fila(7), inc };
+}
+// acumulado del Anexo 28 hasta el mes anterior al informe (si el archivo es del mismo mes, se descuenta ese mes)
+function acumuladoPrevio(previo, mes) {
+  const t = { leve: 0, incap: 0, mortal: 0, dias: 0, inc: 0 }; if (!previo) return null;
+  for (const c of previo.companias || []) { const a = c.acum || {}, m = previo.mes === mes ? (a.mes || {}) : {}; for (const k in t) t[k] += (a[k] || 0) - (m[k] || 0); }
+  return t;
+}
+function compararPrevios(ind, ax) {
+  if (!ind || !ax) return [];
+  const N = { leve: 'accidentes leves', incap: 'accidentes con tiempo perdido', mortal: 'accidentes mortales', dias: 'días perdidos', inc: 'incidentes' };
+  return Object.keys(N).filter(k => Math.round(ind[k]) !== Math.round(ax[k])).map(k => N[k] + ': Indicadores ' + ind[k] + ' · Anexos ' + ax[k]);
+}
+
 /* ---------- Totales del Anexo 28 e índices ---------- */
 function totales28(rows) {
   const T = { emp: 0, obr: 0, inc: 0, incA: 0, incp: 0, incpA: 0, leve: 0, leveA: 0, incap: 0, mortal: 0, incapA: 0, mortalA: 0, dias: 0, diasA: 0, hh: 0, hhA: 0, dap: 0 };
@@ -458,6 +478,6 @@ function construirMes(unidadId, year, month, ent, cfg) {
 }
 
 const api = { RUCS, EXCLUIR_VISITAS, MESES, mesNom, mesCap, diasMes, UNIDADES, TITULAR, CLASES, CPI_AREAS, COLS16, key, clean, num, parseD, deptoDe, clasificar, score, matchEmpresa, esTitular,
-  leerFuerzaLaboral, anexoA, horasHombre, leerAnexosPrevios, eventosMes, eventosAnio, inspecciones, conteoClases, leerCpiArea, leerCpiFinal, areaCpiIdx, esCpiArea, areaDeNombre, mesDeTexto, hojaMesCpi, CPI_REQ, cpiPonderado, totales28, construirMes, aoaOf, findSheet };
+  leerFuerzaLaboral, anexoA, horasHombre, leerAnexosPrevios, eventosMes, eventosAnio, inspecciones, conteoClases, leerIndicadoresPrevios, acumuladoPrevio, compararPrevios, leerCpiArea, leerCpiFinal, areaCpiIdx, esCpiArea, areaDeNombre, mesDeTexto, hojaMesCpi, CPI_REQ, cpiPonderado, totales28, construirMes, aoaOf, findSheet };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Mensual = api;
 })(typeof window !== 'undefined' ? window : globalThis);

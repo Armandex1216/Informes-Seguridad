@@ -536,6 +536,16 @@ async function calcUnidad(u) {
   else if (X.hist[MS.mes - 1] && X.hist[MS.mes - 1].previo) { previo = X.hist[MS.mes - 1].previo; X.previoFuente = 'Supabase · ' + M.mesCap(MS.mes - 1) + ' ' + MS.anio; }
   else { const tb = await plantilla('anexos_' + u + '.xlsx'); previo = M.leerAnexosPrevios(XLSX, XLSX.read(tb, { type: 'array' })); X.previoFuente = 'Plantilla del sistema (' + M.mesCap(previo.mes) + ' ' + previo.anio + ')'; }
   X.previo = previo;
+  // control cruzado: los Indicadores del mes anterior deben sumar lo mismo que el Anexo 28 anterior
+  X.difPrevios = [];
+  try {
+    const hasta = MS.mes - 1;
+    if (hasta >= 1 && previo && previo.anio === MS.anio && previo.mes >= hasta) {
+      const ib = X.files.indic ? X.files.indic.buf : await plantilla('indicadores_' + u + '.xlsx');
+      const ind = M.leerIndicadoresPrevios(XLSX, XLSX.read(ib, { type: 'array' }), hasta);
+      X.difPrevios = M.compararPrevios(ind, M.acumuladoPrevio(previo, MS.mes));
+    }
+  } catch (e) { console.warn(e); }
   if (!X.eventos) {
     X.eventos = MS.sh.ce ? M.eventosMes(MS.sh.ce.rows, u, MS.anio, MS.mes) : [];
     const g = X.guardado && X.guardado.eventos;
@@ -616,6 +626,7 @@ function renderRevision() {
     if (ey.MORTAL !== T.mortalA) dif.push('mortales ' + T.mortalA + ' vs ' + ey.MORTAL);
     if (dif.length) w.push('Acumulado del año distinto a Safety HOC (anexos vs ConsultaEvento): ' + dif.join(' · ') + '. Revisa la clase de los eventos o los anexos del mes anterior.');
   }
+  if (X.difPrevios && X.difPrevios.length) w.push('Los Indicadores y los Anexos del mes anterior no suman lo mismo en el año (enero a ' + M.mesCap(MS.mes - 1) + '): ' + X.difPrevios.join(' · ') + '. El informe de este mes arrastra esos valores: corrige el archivo anterior y vuelve a cargarlo.');
   if (MS.cpi && MS.cpi.resultado == null) w.push('No hay CPI de áreas para este mes: carga los CPI o escribe el resultado a mano.');
   if (!MS.sh.ce) w.push('Falta el ConsultaEvento del año: los accidentes e incidentes del mes no se cargaron.');
   if (!MS.sh.inp) w.push('Sin INPListaExcel: las inspecciones quedan en cero (puedes escribirlas a mano).');
