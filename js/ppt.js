@@ -48,6 +48,31 @@ function tablasHigiene(slides) {
   for (const s of slides) if (/HIGIENE/.test(key(s.texto)) && s.tablas.length) for (const t of s.tablas) out.push(t);
   return out;
 }
+/* imágenes grandes de las diapositivas de HIGIENE (cuando las tablas vienen pegadas como imagen EMF/PNG) */
+function imagenesHigiene(bytes) {
+  const z = new PizZip(bytes); const dp = new DOMParser(); const out = [];
+  const pres = z.file('ppt/presentation.xml'); let sw = 12192000;
+  if (pres) { const m = pres.asText().match(/<p:sldSz[^>]*cx="(\d+)"/); if (m) sw = +m[1]; }
+  const slides = Object.keys(z.files).filter(f => /^ppt\/slides\/slide\d+\.xml$/.test(f)).sort((a, b) => +a.match(/\d+/)[0] - +b.match(/\d+/)[0]);
+  for (const f of slides) {
+    const d = dp.parseFromString(z.file(f).asText(), 'application/xml');
+    const txt = key(Array.from(d.getElementsByTagNameNS(A, 't')).map(t => t.textContent).join(' '));
+    if (!/HIGIENE (OCUPACIONAL|INDUSTRIAL)|MONITOREO/.test(txt) || /GESTION DEL AREA/.test(txt)) continue;   // no la portada
+    const relF = f.replace('slides/', 'slides/_rels/') + '.rels'; const rels = {};
+    if (z.file(relF)) for (const r of Array.from(dp.parseFromString(z.file(relF).asText(), 'application/xml').getElementsByTagName('Relationship'))) rels[r.getAttribute('Id')] = r.getAttribute('Target');
+    const pics = [];
+    for (const pic of Array.from(d.getElementsByTagNameNS(P, 'pic'))) {
+      const blip = pic.getElementsByTagNameNS(A, 'blip')[0]; const xf = pic.getElementsByTagNameNS(A, 'xfrm')[0]; const ext = xf && xf.getElementsByTagNameNS(A, 'ext')[0]; const off = xf && xf.getElementsByTagNameNS(A, 'off')[0];
+      if (!blip || !ext) continue;
+      const id = blip.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'embed') || blip.getAttribute('r:embed');
+      const cx = +ext.getAttribute('cx'); if (!id || !rels[id] || cx < sw * 0.4) continue;   // solo imágenes grandes (no logos)
+      const path = ('ppt/slides/' + rels[id]).replace(/[^/]+\/\.\.\//g, ''); const file = z.file(path); if (!file) continue;
+      pics.push({ y: off ? +off.getAttribute('y') : 0, x: off ? +off.getAttribute('x') : 0, ext: path.split('.').pop().toLowerCase(), bytes: file.asUint8Array(), slide: +f.match(/\d+/)[0] });
+    }
+    pics.sort((a, b) => a.y - b.y || a.x - b.x); out.push(...pics);
+  }
+  return out;
+}
 /* dibuja una tabla de PowerPoint en un canvas (ancho fijo, proporción original) */
 function dibujarTabla(t, ancho) {
   ancho = ancho || 1675;
@@ -91,5 +116,5 @@ function dibujarTabla(t, ancho) {
   });
   return cv;
 }
-root.PPT = { leerPPT, tablasHigiene, dibujarTabla };
+root.PPT = { leerPPT, tablasHigiene, dibujarTabla, imagenesHigiene };
 })(window);

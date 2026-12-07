@@ -298,7 +298,7 @@ function eventosMes(rows, unidadId, year, month) {
     const rep = clean(g(r, 'REPORTADO POR')); const i = rep.indexOf(' - ');
     const empresa = /CONTRA/.test(key(g(r, 'TIPO USUARIO'))) && i > 0 ? rep.slice(i + 3) : 'CIA';
     return { codigo: clean(g(r, 'CÓDIGO') || g(r, 'CODIGO')), fecha: d.toISOString().slice(0, 10), tipoEvento: clean(g(r, 'TIPO DE EVENTO')), clasificacion: clean(g(r, 'CLASIFICACIÓN') || g(r, 'CLASIFICACION')),
-      clase, empresa, reporta: rep, descripcion: clean(g(r, 'DESCRIPCIÓN DEL EVENTO') || g(r, 'DESCRIPCION DEL EVENTO')), riesgo: clean(g(r, 'RIESGO CRÍTICO ASOCIADO')), tipoTabla: '', dias: 0,
+      clase, empresa, reporta: rep, lugar: clean(g(r, 'LUGAR DEL EVENTO')), areaEv: clean(g(r, 'ÁREA DEL EVENTO') || g(r, 'AREA DEL EVENTO')), descripcion: clean(g(r, 'DESCRIPCIÓN DEL EVENTO') || g(r, 'DESCRIPCION DEL EVENTO')), riesgo: clean(g(r, 'RIESGO CRÍTICO ASOCIADO')), tipoTabla: '', dias: 0,
       nota: !cl && /ACCIDENTE/.test(te) ? 'Accidente sin clasificación en Safety HOC: revisa la clase.' : '' };
   }).sort((a, b) => a.fecha.localeCompare(b.fecha));
 }
@@ -350,6 +350,17 @@ function datosPPTEvento(texto) {
   const t = k.match(/SEGUN EL TIPO\s*:?\s*(\d{1,2})\b/); const tipo = t && +t[1] >= 1 && +t[1] <= 22 ? +t[1] : null;
   const n = k.match(/(INCIDENTE|ACCIDENTE[A-Z ]*|ACTP|ATP)\s*N\s*[°ºO.]*\s*(\d{1,3})/); const numero = n ? n[0].replace(/\s+/g, ' ') : null;
   return { fechas: [...new Set(fechas)], codigos, dias, tipo, numero };
+}
+// ficha del evento leída de las tablas del PPT: {campos: {ETIQUETA: valor}, inv: {ETIQUETA: valor del primer involucrado}}
+function fichaPPTEvento(slides) {
+  const campos = {}, inv = {};
+  for (const sl of slides || []) for (const tb of sl.tablas || []) {
+    const rows = (tb.rows || []).map(r => (r.cells || r).map(c => clean(typeof c === 'string' ? c : c.text)));
+    if (!rows.length) continue;
+    if (/NOMBRES? Y APELLIDOS|APELLIDOS Y NOMBRES?/.test(key(rows[0][0]))) { for (const r of rows) if (r[0] && r[1] && !inv[key(r[0])]) inv[key(r[0])] = r[1]; continue; }
+    for (const r of rows) { const c = r.filter(x => x !== ''); if (c.length < 2) continue; const v = c[c.length - 1]; if (v === ':' || /^EVIDENCIA|^HALLAZGO/.test(key(c[0]))) continue; if (!campos[key(c[0])]) campos[key(c[0])] = v.replace(/^:\s*/, ''); }
+  }
+  return { campos, inv };
 }
 // asigna cada PPT al evento que corresponde (código, fecha o empresa)
 function emparejarPPTEventos(eventos, ppts) {
@@ -598,6 +609,6 @@ function construirMes(unidadId, year, month, ent, cfg) {
 }
 
 const api = { RUCS, EXCLUIR_VISITAS, MESES, mesNom, mesCap, diasMes, UNIDADES, TITULAR, CLASES, CPI_AREAS, COLS16, key, clean, num, parseD, deptoDe, clasificar, score, matchEmpresa, esTitular,
-  leerFuerzaLaboral, anexoA, horasHombre, leerAnexosPrevios, eventosMes, eventosAnio, inspecciones, conteoClases, tipoPPT, datosPPTEvento, emparejarPPTEventos, inspeccionesMes, clasificarObservacion, REGLAS_PELIGRO, leerIndicadoresPrevios, acumuladoPrevio, compararPrevios, leerCpiArea, leerCpiFinal, areaCpiIdx, esCpiArea, areaDeNombre, mesDeTexto, hojaMesCpi, CPI_REQ, cpiPonderado, totales28, construirMes, aoaOf, findSheet };
+  leerFuerzaLaboral, anexoA, horasHombre, leerAnexosPrevios, eventosMes, eventosAnio, inspecciones, conteoClases, tipoPPT, datosPPTEvento, fichaPPTEvento, emparejarPPTEventos, inspeccionesMes, clasificarObservacion, REGLAS_PELIGRO, leerIndicadoresPrevios, acumuladoPrevio, compararPrevios, leerCpiArea, leerCpiFinal, areaCpiIdx, esCpiArea, areaDeNombre, mesDeTexto, hojaMesCpi, CPI_REQ, cpiPonderado, totales28, construirMes, aoaOf, findSheet };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Mensual = api;
 })(typeof window !== 'undefined' ? window : globalThis);

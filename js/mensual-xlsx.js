@@ -233,6 +233,135 @@ function renombrarHoja(wb, viejo, nuevo) {
   const app = wb.text('docProps/app.xml'); if (app) wb.zip.file('docProps/app.xml', app.split('>' + viejo + '<').join('>' + nuevo + '<'));
 }
 
-const api = { escribirAnexos, escribirIndicadores, escribirCPI, renombrarHoja };
+
+/* ---------- 5.- Resumen de AL, AInc, Inc, DAP (un bloque por mes en cada hoja) ---------- */
+const MES_RES = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
+const DIAS_SEM = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+const RX_MES_RES = /(ENERO|FEBRERO|MARZO|ABRIL|MAYO|JUNIO|JULIO|AGOSTO|SETIEMBRE|SEPTIEMBRE|OCTUBRE|NOVIEMBRE|DICIEMBRE)/i;
+function claseHoja(n) { const k = key(n); if (/MORTAL/.test(k)) return ['MORTAL']; if (/TIEMPO PERD|INCAPACIT/.test(k)) return ['ATP']; if (/LEVE/.test(k)) return ['LEVE']; if (/DANO|PROP/.test(k)) return ['DAP']; if (/INCIDENTE/.test(k)) return ['INC', 'INCP']; return null; }
+const titulo = s => String(s || '').toLowerCase().replace(/(^|[\s(\/.-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+const oracion = s => { s = clean(s).toLowerCase(); return s.charAt(0).toUpperCase() + s.slice(1); };
+const mayus = t => (t && t === t.toUpperCase() ? oracion(t) : (t || ''));   // texto en MAYÚSCULAS de Safety HOC → oración
+function horaNum(h) { const m = String(h || '').match(/(\d{1,2})\s*[:.h]\s*(\d{2})/); return m ? (+m[1] * 60 + +m[2]) / 1440 : null; }
+/* valores de una fila del resumen a partir del evento (ConsultaEvento + ficha del PPT, si la hay) */
+function filaResumen(e, unidadTxt) {
+  const F = (e.ficha && e.ficha.campos) || {}, I = (e.ficha && e.ficha.inv) || {};
+  const f = re => { for (const k in F) if (re.test(k)) return F[k]; return ''; };
+  const iv = re => { for (const k in I) if (re.test(k)) return I[k]; return ''; };
+  const areaF = f(/^AREA/); const pm = areaF.match(/\(([^)]+)\)/);
+  let cia = pm ? pm[1] : (e.empresa && e.empresa !== 'CIA' ? e.empresa : 'CIA');
+  if (/^(EC|E\.C\.?)\s/i.test(cia)) cia = 'E.C. ' + cia.replace(/^(EC|E\.C\.?)\s*/i, '').toUpperCase();
+  const hora = f(/^HORA$|^HORA DEL/); const hn = horaNum(hora);
+  const d = new Date(e.fecha + 'T12:00:00');
+  let tipo = f(/SEGUN EL TIPO/); if (tipo) tipo = tipo.replace(/^0(\d)/, '$1');
+  else if (e.tipoTabla) tipo = String(e.tipoTabla);
+  const inc = /INC/.test(e.clase) || e.clase === 'DAP';
+  const tServ = iv(/TIEMPO EN (LA UNIDAD|PALLANCATA|SELENE|EL PROYECTO)/) || iv(/TIEMPO EN EL CARGO/);
+  return {
+    unidad: unidadTxt, cia, labor: f(/^LUGAR/) || mayus(e.lugar) || '', hora: hn != null ? hn : (hora || ''), fecha: d, circ: e.descripcion || '',
+    diag: f(/DIAGNOSTICO/), tipo, lesion: f(/SEGUN LA LESION|TIPO DE LESION|NATURALEZA/) || (inc ? 'N.A.' : ''), origen: f(/SEGUN (EL )?ORIGEN/), prev: f(/SEGUN (LA )?PREVISION/),
+    parte: f(/PARTE DEL CUERPO/) || (inc ? 'N.A.' : ''), guardia: f(/ING\.? (DE )?GUARDIA/), nombre: titulo(iv(/NOMBRES? Y APELLIDOS|APELLIDOS Y NOMBRES?/)),
+    nac: iv(/FECHA DE NACIMIENTO/), ocup: oracion(iv(/^OCUPACION/)), serv: tServ ? oracion(tServ).replace(/^0(\d)/, '$1') : '',
+    area: areaF ? clean(areaF.replace(/\(.*\)/, '')) : titulo(e.areaEv || ''), turno: f(/^TURNO/) || (hn != null ? (hn >= 0.25 && hn < 0.75 ? 'Día' : 'Noche') : ''),
+    dia: DIAS_SEM[d.getDay()], grado: oracion(iv(/GRADO DE INSTRUCCION/)), incap: inc ? 0 : (+e.dias || 0)
+  };
+}
+const COLS_RES = [['unidad', /^UNIDAD/], ['cia', /^CIA/], ['labor', /^LABOR/], ['hora', /^HORA/], ['fecha', /^FECHA$/], ['circ', /^CIRCUNST/], ['diag', /^DIAGNOST/], ['tipo', /SEGUN EL TIPO/], ['lesion', /SEGUN LA LESION/],
+  ['origen', /SEGUN EL ORIGEN/], ['prev', /PREVISION/], ['parte', /PARTE DEL CUERPO/], ['guardia', /GUARDIA/], ['nombre', /APELLIDOS/], ['nac', /NACIMIENTO/], ['ocup', /OCUPACION/], ['serv', /TIEMPO DE SERVICIO/],
+  ['area', /^AREA/], ['turno', /^TURNO/], ['dia', /^DIA/], ['grado', /GRADO/], ['incap', /INCAPACIDAD/]];
+/* nombres "N. texto" de la columna SEGÚN EL TIPO ya usados en un resumen (para completar los eventos sin PPT) */
+function tiposResumen(buf) {
+  const out = {}; try {
+    const wb = new XP.Workbook(buf);
+    for (const sh of wb.sheetList) { const S = wb.sheet(sh.name);
+      for (const row of S.rowEls()) for (const c of Array.from(row.getElementsByTagName('c'))) { const v = S.get(c.getAttribute('r'));
+        const m = typeof v === 'string' && v.match(/^\s*0?(\d{1,2})\s*[.)-]\s*(\D.{2,})$/); if (m && /[a-z]/.test(m[2]) && +m[1] <= 22 && !out[+m[1]]) out[+m[1]] = +m[1] + '. ' + clean(m[2]); } }
+  } catch (e) {}
+  return out;
+}
+/* opts: { unidad: 'Pallancata', anio, mes, eventosPorMes: {1..12: [evento]}, tipos: {n: 'n. texto'} } */
+function escribirResumen(buf, opts) {
+  const wb = new XP.Workbook(buf); const avisos = []; const tipos = Object.assign({}, opts.tipos || {}, tiposResumen(buf));
+  for (const sn of wb.sheetList.map(x => x.name)) {
+    const clases = claseHoja(sn); if (!clases) continue;
+    const S = wb.sheet(sn); S._expandShared && S._expandShared();
+    const filas = S.rowEls().map(r => +r.getAttribute('r'));
+    const txt = (r, c) => { const v = S.get(colRef(c, r)); return v == null ? '' : v; };
+    const rowVals = r => { const row = S.row(r, false); if (!row) return []; return Array.from(row.getElementsByTagName('c')).map(c => S.get(c.getAttribute('r'))).filter(v => v != null && String(v).trim() !== ''); };
+    const bloques = [];
+    for (const r of filas) { const v = String(txt(r, 2)); if (/MES\s*\/\s*A/.test(key(v)) && RX_MES_RES.test(v)) { const m = M.mesDeTexto(v.match(RX_MES_RES)[1]); const y = +(v.match(/20\d\d/) || [opts.anio])[0]; bloques.push({ r, m, y, v }); } }
+    if (!bloques.length) { avisos.push(sn + ': no se encontró ningún bloque "MES / AÑO"'); continue; }
+    const finDatos = b => { let r = b.r + 3; while (rowVals(r + 1).length && !bloques.some(x => x.r === r + 1)) r++; return r; };
+    // separación entre bloques (filas vacías) según la plantilla
+    let gap = 1; if (bloques.length > 1) { const a = bloques[bloques.length - 2]; gap = Math.max(0, bloques[bloques.length - 1].r - finDatos(a) - 1); }
+    // si el último bloque ya es del mes (o posterior), se borra y se vuelve a escribir
+    let last = bloques[bloques.length - 1];
+    while (last && last.y === opts.anio && last.m >= opts.mes) {
+      for (const row of S.rowEls()) if (+row.getAttribute('r') >= last.r) row.parentNode.removeChild(row);
+      for (const m of S.merges()) if (+m.match(/\d+/)[0] >= last.r) S.removeMerge(m);
+      bloques.pop(); last = bloques[bloques.length - 1];
+    }
+    if (!last) { avisos.push(sn + ': la plantilla no tiene meses anteriores'); continue; }
+    // filas modelo: título, secciones, encabezados, fila con evento y fila "-"
+    const T0 = last.r, hdr = T0 + 2;
+    const cols = {}; const hrow = S.row(hdr, false);
+    for (const c of Array.from(hrow.getElementsByTagName('c'))) { const v = key(S.get(c.getAttribute('r')) || ''); if (!v) continue; const ci = colNumOf(c.getAttribute('r'));
+      for (const [k, re] of COLS_RES) if (!cols[k] && re.test(v)) { cols[k] = ci; break; } }
+    if (!cols.unidad) { avisos.push(sn + ': no se reconocen los encabezados'); continue; }
+    const colN = cols.unidad - 1;
+    let filaEv = null, filaGuion = null, maxN = 0;
+    for (const b of bloques) for (let r = b.r + 3; r <= finDatos(b); r++) {
+      const u = String(txt(r, cols.unidad)).trim(), n = txt(r, colN);
+      if (u && u !== '-' && u !== '_') filaEv = r; else if (rowVals(r).length) filaGuion = r;
+      if (typeof n === 'number') maxN = Math.max(maxN, n); else if (/^\d+$/.test(String(n).trim())) maxN = Math.max(maxN, +n);
+    }
+    filaGuion = filaGuion || T0 + 3; filaEv = filaEv || filaGuion;
+    let at = finDatos(last) + 1 + gap;
+    for (let m = (last.y < opts.anio ? 1 : last.m + 1); m <= opts.mes; m++) {
+      const evs = ((opts.eventosPorMes || {})[m] || []).filter(e => clases.includes(e.clase));
+      copiarFila(S, T0, at); copiarFila(S, T0 + 1, at + 1); copiarFila(S, T0 + 2, at + 2);
+      S.set(colRef(2, at), last.v.replace(RX_MES_RES, MES_RES[m - 1]).replace(/20\d\d/, opts.anio), S.style(colRef(2, at)));
+      if (!evs.length) { copiarFila(S, filaGuion, at + 3); at += 4 + gap; continue; }
+      evs.forEach((e, k) => {
+        const r = at + 3 + k; copiarFila(S, filaEv, r, true);
+        const v = filaResumen(e, opts.unidad); { const tn = String(v.tipo).match(/^\s*(\d{1,2})\b/); if (tn && tipos[+tn[1]] && +tn[1] !== 22) v.tipo = tipos[+tn[1]]; }
+        S.set(colRef(colN, r), ++maxN, S.style(colRef(colN, r)));
+        for (const [kk] of COLS_RES) if (cols[kk] && v[kk] !== undefined && v[kk] !== '') S.set(colRef(cols[kk], r), v[kk], S.style(colRef(cols[kk], r)));
+        const largo = Math.max(String(v.circ).length / 45, 1); const ht = Math.min(400, Math.max(60, Math.ceil(largo) * 15));
+        S.setRowHeight(r, ht);
+        const falta = ['hora', 'origen', 'prev', 'guardia', 'nombre', 'ocup', 'grado'].filter(x => cols[x] && !v[x] && v[x] !== 0);
+        if (falta.length) avisos.push(sn.trim() + ' · ' + (e.codigo || e.fecha) + ': sin PPT del evento, faltan datos (' + falta.join(', ') + ')');
+      });
+      at += 3 + evs.length + gap;
+    }
+    S.fixDimension();
+    ajustarAreaImpresion(wb, sn, at);
+  }
+  return { bytes: wb.generate(), avisos };
+}
+function colNumOf(ref) { let n = 0; for (const ch of ref.replace(/\d+/g, '').toUpperCase()) n = n * 26 + ch.charCodeAt(0) - 64; return n; }
+function colRef(c, r) { let s = ''; while (c > 0) { const m = (c - 1) % 26; s = String.fromCharCode(65 + m) + s; c = Math.floor((c - 1) / 26); } return s + r; }
+/* copia una fila (formato, alto, valores y celdas combinadas) a otra fila; vacio = sin valores */
+function copiarFila(S, src, dst, vacio) {
+  const a = S.row(src, false); if (!a) return; const b = S.row(dst, true);
+  for (const n of Array.from(b.childNodes)) b.removeChild(n);
+  for (const at of ['ht', 'customHeight', 's', 'customFormat', 'spans']) { if (a.getAttribute(at)) b.setAttribute(at, a.getAttribute(at)); else b.removeAttribute(at); }
+  for (const c of Array.from(a.getElementsByTagName('c'))) {
+    const n = c.cloneNode(!vacio); n.setAttribute('r', colRef(colNumOf(c.getAttribute('r')), dst));
+    if (vacio) n.removeAttribute('t');
+    else for (const f of Array.from(n.getElementsByTagName('f'))) f.parentNode.removeChild(f);
+    b.appendChild(n);
+  }
+  for (const m of S.merges()) { const [x, y] = m.split(':'); if (!y) continue; if (+x.match(/\d+/)[0] === src && +y.match(/\d+/)[0] === src) S.addMerge(x.replace(/\d+/, dst) + ':' + y.replace(/\d+/, dst)); }
+}
+function ajustarAreaImpresion(wb, sn, hasta) {
+  const d = wb.xml('xl/workbook.xml'); const idx = wb.sheetList.findIndex(x => x.name === sn);
+  for (const dn of Array.from(d.getElementsByTagName('definedName'))) {
+    if (dn.getAttribute('name') !== '_xlnm.Print_Area' || +dn.getAttribute('localSheetId') !== idx) continue;
+    dn.textContent = dn.textContent.replace(/(\$[A-Z]+\$)(\d+)(?!.*\$\d)/, (m, a, n) => a + Math.max(+n, hasta));
+  }
+}
+
+const api = { escribirAnexos, escribirIndicadores, escribirCPI, escribirResumen, filaResumen, tiposResumen, renombrarHoja };
 if (isNode) module.exports = api; else root.MensualXlsx = api;
 })(typeof window !== 'undefined' ? window : globalThis);

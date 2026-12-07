@@ -378,8 +378,8 @@ async function mAddFiles_(list) {
         const sl = PPT.leerPPT(buf); const hig = PPT.tablasHigiene(sl);
         const texto = sl.map(x => x.texto).join(' ');
         const tp = M.tipoPPT(texto + ' ' + n, hig.length);
-        if (tp === 'salud') { MS.sh.ppt = { name: n, slides: sl, higiene: hig }; usados.push(n); continue; }
-        if (tp === 'evento') { MS.sh.pptEv = (MS.sh.pptEv || []).filter(x => x.name !== n).concat([{ name: n, texto, datos: M.datosPPTEvento(texto) }]); usados.push(n); continue; }
+        if (tp === 'salud') { MS.sh.ppt = { name: n, slides: sl, higiene: hig, higImg: hig.length ? [] : await imagenesHigiene(buf) }; usados.push(n); continue; }
+        if (tp === 'evento') { MS.sh.pptEv = (MS.sh.pptEv || []).filter(x => x.name !== n).concat([{ name: n, texto, datos: M.datosPPTEvento(texto), ficha: M.fichaPPTEvento(sl) }]); usados.push(n); continue; }
         bad.push(n + ' (PPT que no es de salud e higiene ni de un evento)'); continue;
       }
       const names = XLSX.read(buf, { type: 'array', bookSheets: true }).SheetNames; const K = names.map(key);
@@ -389,6 +389,7 @@ async function mAddFiles_(list) {
         if (!u) { bad.push(n + ' (no se sabe si es Pallancata o Selene)'); continue; }
         U(u).files.fl = { name: n, wb }; U(u).model = null; fechaFL = fechaFL || mesDe(n); usados.push(n); continue;
       }
+      if (K.some(s => /INCIDENTES/.test(s)) && K.some(s => /DANO PROP|TIEMPO PERD/.test(s))) { const u = unidadDe(names.join(' ')) || unidadDe(n); if (!u) { bad.push(n + ' (resumen sin unidad)'); continue; } U(u).files.resumen = { name: n, buf }; usados.push(n); continue; }
       if (K.some(s => s.startsWith('HORAS H'))) { const u = unidadDe(n); if (!u) { bad.push(n); continue; } U(u).files.anexos = { name: n, buf, wb: XLSX.read(buf, { type: 'array' }) }; usados.push(n); continue; }
       if (K.some(s => s === 'RESUMEN') && K.some(s => M.MESES.includes(s) || s === 'SEPTIEMBRE')) { MS.sh.cpiFinal = { name: n, buf, wb: XLSX.read(buf, { type: 'array' }) }; usados.push(n); continue; }
       const wb1 = XLSX.read(buf, { type: 'array', sheets: 0, sheetRows: 40 });
@@ -473,8 +474,9 @@ function renderSlotsM() {
       slot('CE', 'ConsultaEvento del año', sh.ce ? esc(sh.ce.name) + ' · ' + nf(sh.ce.rows.length) + ' registros' : 'Todo el año: accidentes e incidentes del mes y control de acumulados', !!sh.ce, 'sh:ce', true)]) +
     g('📁 Informe de salud e higiene', [
       slot('W', 'Informe de salud (Word)', sh.salud ? esc(sh.salud.name) : 'Resumen, exámenes, capacitación, ausentismo y conclusiones', !!sh.salud, 'sh:salud', true),
-      slot('P', 'Presentación (PPT)', sh.ppt ? esc(sh.ppt.name) + ' · ' + sh.ppt.higiene.length + ' tabla(s) de higiene' : 'Tablas de monitoreo de gases para higiene industrial', !!sh.ppt, 'sh:ppt', true)]) +
+      slot('P', 'Presentación (PPT)', sh.ppt ? esc(sh.ppt.name) + ' · ' + (sh.ppt.higiene.length ? sh.ppt.higiene.length + ' tabla(s) de higiene' : (sh.ppt.higImg || []).length ? (sh.ppt.higImg.length) + ' cuadro(s) de higiene (imagen)' : '⚠ sin cuadros de higiene') : 'Tablas de monitoreo de gases para higiene industrial', !!sh.ppt, 'sh:ppt', true)]) +
     g('Opcionales', [
+      slot('R', 'Resumen de AL, AInc, Inc, DAP del mes anterior', [P.resumen && 'Pallancata', S.resumen && 'Selene'].filter(Boolean).join(' · ') || 'Si no lo subes, se usa la plantilla del sistema (hasta octubre 2026) y se completan los meses que falten con ConsultaEvento', !!(P.resumen || S.resumen)),
       slot('A', 'Anexos del mes anterior', [P.anexos && 'Pallancata', S.anexos && 'Selene'].filter(Boolean).join(' · ') || 'Para los acumulados del año. Si no, Supabase o la plantilla', !!(P.anexos || S.anexos)),
       slot('IND', 'Indicadores del mes anterior', [P.indic && 'Pallancata', S.indic && 'Selene'].filter(Boolean).join(' · ') || 'Si no, Supabase o la plantilla', !!(P.indic || S.indic)),
       slot('COF', 'CPI consolidado anterior', sh.cpiFinal ? esc(sh.cpiFinal.name) : 'Trae el historial de CPI del año', !!sh.cpiFinal, 'sh:cpiFinal')]);
@@ -599,7 +601,7 @@ async function calcUnidad(u) {
     if (g) { if (!MS.sh.ce) X.eventos = g; else for (const e of X.eventos) { const o = g.find(x => x.codigo === e.codigo); if (o) Object.assign(e, { clase: o.clase, empresa: o.empresa, tipoTabla: o.tipoTabla, dias: o.dias }); } }
   }
   { const pp = MS.sh.pptEv || []; const ix = M.emparejarPPTEventos(X.eventos, pp);
-    X.eventos.forEach((e, i) => { const p = ix[i] != null ? pp[ix[i]] : null; e.ppt = p ? p.name : null;
+    X.eventos.forEach((e, i) => { const p = ix[i] != null ? pp[ix[i]] : null; e.ppt = p ? p.name : null; e.ficha = p ? p.ficha : null;
       if (p && p.datos.dias && e.clase === 'ATP' && !(+e.dias > 0)) { e.dias = p.datos.dias; e.diasDePPT = true; }
       if (p && p.datos.tipo && !e.tipoTabla) { e.tipoTabla = p.datos.tipo; e.tipoDePPT = true; } }); }
   X.model = M.construirMes(u, MS.anio, MS.mes, { fl: X.fl, previo, eventos: X.eventos }, cfgMensual(u));
@@ -717,6 +719,7 @@ function renderRevision() {
   if (!MS.sh.ce) w.push('Falta el ConsultaEvento del año: los accidentes e incidentes del mes no se cargaron.');
   if (!MS.sh.inp) w.push('Sin INPListaExcel: las inspecciones planeadas quedan en cero (puedes escribirlas a mano).');
   { const sinPPT = X.eventos.filter(e => e.clase !== 'NO' && !e.ppt); if (sinPPT.length) w.push(sinPPT.length + ' evento(s) sin PPT: ' + sinPPT.map(e => (e.codigo || 'manual') + ' (' + e.fecha.split('-').reverse().join('/') + ')').join(', ') + '. Es opcional: si lo tienes, súbelo; si no, revisa a mano el tipo y los días de ese evento.'); }
+  if (MS.unidad === 'PALLANCATA' && MS.sh.ppt && !fotosHigiene(MS.unidad).length) w.push('No se encontraron los cuadros de monitoreo de higiene en el PPT de salud: sube las imágenes a mano en el paso de textos, si no el informe sale sin ellos.');
   { const sc = X.inspObs.filter(o => !o.repetida && !X.clases[o.id]).length; if (sc) w.push(sc + ' observación(es) de inspección sin nivel de riesgo elegido: se está usando la sugerencia del sistema. Revísalas en Inspecciones y elige A, M o B según el Excel de cada inspección.'); }
   if (!MS.sh.ige) w.push('Sin IGEListaExcel: no se suman las inspecciones gerenciales de los líderes de área.');
   if (MS.sh.inp && X.inspDet && !X.inspDet.planeadasFilas) w.push(M.UNIDADES[MS.unidad].nombre + ' no tiene inspecciones planeadas en el INP de ' + M.mesCap(MS.mes) + '. Si se hicieron en formato físico, escribe a mano las inspecciones y observaciones.');
@@ -811,10 +814,25 @@ $('#mCpi').addEventListener('change', e => {
 });
 
 /* ---- textos (por unidad) ---- */
+/* tablas de higiene pegadas como imagen (EMF/PNG/JPG) en el PPT → PNG */
+async function imagenesHigiene(buf) {
+  const out = [];
+  try {
+    for (const im of PPT.imagenesHigiene(buf)) {
+      try {
+        if (im.ext === 'emf' || im.ext === 'wmf' || EMF.esEMF(im.bytes)) { if (EMF.esEMF(im.bytes)) out.push(CH.toBytes(EMF.dibujar(im.bytes))); continue; }
+        const bmp = await createImageBitmap(new Blob([im.bytes], { type: im.ext === 'png' ? 'image/png' : 'image/jpeg' }));
+        const cv = document.createElement('canvas'); cv.width = bmp.width; cv.height = bmp.height; const c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); c.drawImage(bmp, 0, 0); out.push(CH.toBytes(cv));
+      } catch (e) { console.warn('imagen de higiene', e); }
+    }
+  } catch (e) { console.warn(e); }
+  return out;
+}
 function fotosHigiene(u) {
   const X = U(u);
   if (X.files.fotos.length) return X.files.fotos.map(f => ({ bytes: f.bytes, url: f.url }));
   if (u === 'PALLANCATA' && MS.sh.ppt && MS.sh.ppt.higiene.length) return MS.sh.ppt.higiene.slice(0, 2).map(t => CH.toBytes(PPT.dibujarTabla(t)));
+  if (u === 'PALLANCATA' && MS.sh.ppt && (MS.sh.ppt.higImg || []).length) return MS.sh.ppt.higImg.slice(0, 2);
   return [];
 }
 function renderTextos() {
@@ -861,12 +879,13 @@ const ENTREG = [
   ['CPI', 'cpi', 'CPI consolidado de las dos unidades', false],
   ['INDICADORES', 'in', 'Indicadores de seguridad', true],
   ['INFORMES', 'ej', 'Informe ejecutivo', true],
-  ['INFORMES', 'me', 'Informe mensual con CPI, salud e higiene', true]
+  ['INFORMES', 'me', 'Informe mensual con CPI, salud e higiene', true],
+  ['RESUMEN DE EVENTOS', 'rs', 'Resumen de AL, AInc, Inc, DAP (accidentes, incidentes y daños del mes)', true]
 ];
 function nombre(k, u) {
   const N = u ? M.UNIDADES[u].nombre : '', mm = M.mesCap(MS.mes), y = MS.anio;
   return { ej: '1.- Inf. Ejecutivo ' + N + ' ' + mm + ' ' + y + '.docx', me: '2.- Inf. Mensual ' + N + ' ' + mm + ' ' + y + '.docx', in: '3.-Indicadores de Seguridad ' + N + ' ' + mm + ' ' + y + '.xlsx',
-    ax: '4.- Anexos A, A-II, 24,25,26,27,28,29,30 ' + N + ' ' + mm + ' ' + y + '.xlsx', cpi: 'COF-DGG14-07 CPI Pallancata - Selene ' + M.MESES[MS.mes - 1] + ' ' + y + '.xlsx' }[k];
+    ax: '4.- Anexos A, A-II, 24,25,26,27,28,29,30 ' + N + ' ' + mm + ' ' + y + '.xlsx', cpi: 'COF-DGG14-07 CPI Pallancata - Selene ' + M.MESES[MS.mes - 1] + ' ' + y + '.xlsx', rs: '5.- Resumen de AL, AInc, Inc, DAP ' + N + ' ' + mm + ' ' + y + '.xlsx' }[k];
 }
 function graficos() {
   const c = MS.cpi; const orden = ['MANTENIMIENTO', 'MEDIO AMBIENTE', 'GESTIÓN HUMANA', 'LOGISTICA', 'PLAN/INFRA', 'SEG. CIVIL', 'PROYECTOS', 'TECNOLOGÍA', 'GESTIÓN SOCIAL', 'SALUD E HIGIENE'];
@@ -897,6 +916,16 @@ async function generar(k, u) {
     const buf = X.files.indic ? X.files.indic.buf : await plantilla('indicadores_' + u + '.xlsx');
     const historial = {}; for (let mm = 1; mm < MS.mes; mm++) if (X.hist[mm] && X.hist[mm].indicadores) historial[mm] = X.hist[mm].indicadores;
     return [nombre(k, u), MX.escribirIndicadores(buf, Object.assign(indicadoresMes(u), { historial })), XMIME];
+  }
+  if (k === 'rs') {
+    const buf = X.files.resumen ? X.files.resumen.buf : await plantilla('resumen_' + u + '.xlsx');
+    const eventosPorMes = {};
+    for (let m = 1; m < MS.mes; m++) eventosPorMes[m] = MS.sh.ce ? M.eventosMes(MS.sh.ce.rows, u, MS.anio, m).filter(e => e.clase !== 'NO') : [];
+    eventosPorMes[MS.mes] = (X.eventos || []).filter(e => e.clase !== 'NO');
+    let tipos = {}; for (const o of UNI) if (o !== u) { const ob = U(o).files.resumen ? U(o).files.resumen.buf : await plantilla('resumen_' + o + '.xlsx'); tipos = Object.assign(tipos, MX.tiposResumen(ob)); }
+    const r = MX.escribirResumen(buf, { unidad: M.UNIDADES[u].nombre, anio: MS.anio, mes: MS.mes, eventosPorMes, tipos });
+    if (r.avisos.length) console.warn('Resumen ' + u + ':', r.avisos);
+    return [nombre(k, u), r.bytes, XMIME];
   }
   const d = datosDoc(u); const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
   if (k === 'ej') return [nombre(k, u), DG.render(await plantilla('ejecutivo_' + u + '.docx'), d.ej), DOCX];
