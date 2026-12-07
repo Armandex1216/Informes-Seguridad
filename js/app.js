@@ -684,7 +684,7 @@ function renderA30() {
 }
 function renderInsp() {
   const X = U(), i = X.insp; const f = (k, l) => '<div><label class="small" for="in_' + k + '">' + l + '</label><input type="number" min="0" class="inp sm" id="in_' + k + '" data-in="' + k + '" value="' + (i[k] || 0) + '"></div>';
-  $('#mInsInfo').textContent = MS.sh.inp ? X.inspLista.length + ' planeadas · ' + X.inspObs.length + ' observaciones (celda PROBLEMA)' : 'sin INPListaExcel';
+  $('#mInsInfo').textContent = MS.sh.inp ? X.inspLista.length + ' planeadas en ' + new Set(X.inspLista.map(x => key(x.area))).size + ' áreas (se cuenta 1 por área) · ' + X.inspObs.length + ' observaciones (celda PROBLEMA)' : 'sin INPListaExcel';
   const tabla = X.inspObs.length ? '<span class="lbl" style="margin-top:12px">Clase de cada observación <small class="muted" style="text-transform:none;letter-spacing:0">el INP no la trae · por defecto B</small></span>' +
     '<div class="row" style="gap:6px;margin-bottom:6px"><button class="btn btn-line mini" data-todas="B">Todas B</button><button class="btn btn-line mini" data-todas="M">Todas M</button></div>' +
     '<div class="tscroll" style="max-height:340px"><table class="tbl tsm"><thead><tr><th>Inspección</th><th>Observación</th><th>Estado</th><th>Clase</th></tr></thead><tbody>' +

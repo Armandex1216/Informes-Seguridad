@@ -323,7 +323,11 @@ function inspecciones(rows, unidadId, year, month) {
       return { codigo, area, fecha: clean(g(r, 'FECHA INSPECCION') || g(r, 'FECHA INSPECCIÓN')), tipo: clean(g(r, 'TIPO DE INSPECCION PLANEADA') || g(r, 'TIPO DE INSPECCIÓN PLANEADA')), estado: clean(g(r, 'ESTADO')), obs: obs.length, cerradas: cerr };
     });
   const obs = obsLista.length, lev = obsLista.filter(x => x.cerrada).length;
-  return { lista: lst, observacionesLista: obsLista, realizadas: lst.length, observaciones: obs, levantadas: lev, enProceso: obs - lev };
+  // inspecciones realizadas = áreas inspeccionadas sin repetir (varias inspecciones a la misma área cuentan una);
+  // las observaciones sí se cuentan todas
+  const areas = [...new Set(lst.map(x => key(x.area)).filter(Boolean))];
+  lst.forEach(x => { x.repetida = lst.findIndex(y => key(y.area) === key(x.area)) !== lst.indexOf(x); });
+  return { lista: lst, observacionesLista: obsLista, realizadas: areas.length, inspeccionesTotal: lst.length, areas, observaciones: obs, levantadas: lev, enProceso: obs - lev };
 }
 /* conteos por clase a partir de la clasificación de cada observación ({id: 'A'|'M'|'B'}) */
 function conteoClases(obsLista, clases) {
