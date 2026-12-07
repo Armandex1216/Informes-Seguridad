@@ -613,6 +613,14 @@ function prepararCPI() {
 function recalcCPI() { const c = MS.cpi; if (!c.pobArchivo) c.poblacion = cfg.mensual.poblacion.slice(); c.calc = c.areas.some(a => a) ? M.cpiPonderado(c.areas.map(a => a ? a.reduce((s, x) => s + (+x || 0), 0) : null), c.poblacion) : null; c.resultado = c.manual != null ? c.manual : c.calc; }
 
 function firma(u) { const f = cfg.mensual.firmantes = cfg.mensual.firmantes || JSON.parse(JSON.stringify(DEF_MENSUAL.firmantes)); if (!f[u]) f[u] = JSON.parse(JSON.stringify(DEF_MENSUAL.firmantes[u])); return f[u]; }
+// tabla de exámenes: total de cada fila = ingreso + periódico + retiro; fila TOTAL = CIA + contratas (mismo formato 00)
+function sumarExamenes(V) {
+  const n = k => { const x = parseInt(String(V[k] == null ? '' : V[k]).replace(/\D/g, ''), 10); return isNaN(x) ? 0 : x; };
+  const f = x => String(x).padStart(2, '0');
+  if (!['ex_1_1', 'ex_2_1'].some(k => k in V)) return;
+  for (const r of [1, 2]) V['ex_' + r + '_4'] = f(n('ex_' + r + '_1') + n('ex_' + r + '_2') + n('ex_' + r + '_3'));
+  for (let c = 1; c <= 4; c++) V['ex_3_' + c] = f(n('ex_1_' + c) + n('ex_2_' + c));
+}
 function textosIniciales(u) {
   const D = JSON.parse(JSON.stringify(DEFAULTS[u])); const X = U(u);
   const prev = X.hist[MS.mes - 1] && X.hist[MS.mes - 1].textos; const g = X.guardado && X.guardado.textos; const base = g || prev;
@@ -624,7 +632,8 @@ function textosIniciales(u) {
   if (s && D.grupos.some(x => x.id === 'salud_resumen')) {
     if (s.resumen.length) t.grupos.salud_resumen = s.resumen; if (s.realizo.length) t.grupos.salud_realizo = s.realizo; if (s.concl.length) t.grupos.salud_concl = s.concl;
     const [ex, cap, aus] = s.tablas; const V = t.valores;
-    if (ex) for (let r = 1; r <= 3; r++) for (let c = 1; c <= 4; c++) if (ex[r] && ex[r][c] != null) V['ex_' + r + '_' + c] = ex[r][c];
+    if (ex) { for (let r = 1; r <= 3; r++) for (let c = 1; c <= 4; c++) if (ex[r] && ex[r][c] != null) V['ex_' + r + '_' + c] = ex[r][c];
+      const antes = V.ex_3_4; sumarExamenes(V); if (String(+antes) !== String(+V.ex_3_4) && antes != null && antes !== '') V._exAviso = 'El Word de salud tenía ' + antes + ' exámenes en total; la suma da ' + V.ex_3_4 + ' (se corrigió).'; }
     if (cap) { const rows = cap.filter(r => /CAP\.|TOTAL/i.test(r[0] || '')); rows.slice(0, 3).forEach((r, i) => { for (let c = 1; c <= 4; c++) if (r[c] != null) V['cap_' + (i + 2) + '_' + c] = r[c]; }); }
     if (aus) for (let r = 1; r <= 3; r++) if (aus[r] && aus[r][1] != null) V['aus_' + r] = aus[r][1];
   }
@@ -774,7 +783,8 @@ function renderTextos() {
   if ('ex_1_1' in V) {
     const tab = (rows, cols, pref) => '<table class="tbl tsm"><thead><tr><th></th>' + cols.map(c => '<th>' + c + '</th>').join('') + '</tr></thead><tbody>' + rows.map(([r, n]) => '<tr><td>' + n + '</td>' + cols.map((_, c) => '<td><input class="numi" style="width:90px" data-v="' + pref + r + '_' + (c + 1) + '" value="' + esc(V[pref + r + '_' + (c + 1)]) + '"></td>').join('') + '</tr>').join('') + '</tbody></table>';
     h += '<div class="card"><h3 class="ttl">Salud ocupacional <small>' + (MS.sh.salud ? 'tomado de ' + esc(MS.sh.salud.name) : 'carga el informe de salud e higiene (Word) para llenarlo solo') + '</small></h3>' +
-      '<div class="g2e"><div><span class="lbl">Exámenes ocupacionales</span>' + tab([[1, 'CIA'], [2, 'Contratas'], [3, 'Total']], ['Ingreso', 'Periódico', 'Retiro', 'Total'], 'ex_') + '</div>' +
+      (V._exAviso ? '<div class="warnbox" style="margin-bottom:8px">' + esc(V._exAviso) + '</div>' : '') +
+      '<div class="g2e"><div><span class="lbl">Exámenes ocupacionales <small class="muted" style="text-transform:none;letter-spacing:0">los totales se suman solos</small></span>' + tab([[1, 'CIA'], [2, 'Contratas'], [3, 'Total']], ['Ingreso', 'Periódico', 'Retiro', 'Total'], 'ex_') + '</div>' +
       '<div><span class="lbl">Capacitación en salud ocupacional</span>' + tab([[2, 'Interna'], [3, 'Externa'], [4, 'Total']], ['Asistencia', 'Horas', 'H/H', 'Acum. año'], 'cap_') + '</div></div>' +
       '<div class="g3" style="margin-top:10px">' + val('aus_1', 'Ausentismo · CÍA ARES (días)') + val('aus_2', 'Ausentismo · contrata') + val('aus_3', 'Ausentismo · total') + '</div></div>';
   }
@@ -790,6 +800,8 @@ function renderTextos() {
   editor($('#tLecc'), t.lecc, [{ k: 'evento', l: 'Evento', c: 'w2' }, { k: 'impl', l: 'Implementados' }, { k: 'proc', l: 'En proceso' }, { k: 'total', l: 'Total' }], { titulo: 'Evento' });
   editor($('#tAud'), t.aud, [{ k: 'auditoria', l: 'Auditoría (fecha)', t: 'textarea', c: 'wf' }, { k: 'pend', l: 'Pendientes' }, { k: 'impl', l: 'Implementadas' }, { k: 'total', l: 'Total' }], { titulo: 'Auditoría' });
 }
+$('#mTextos').addEventListener('change', e => { const t = e.target; if (!/^ex_[12]_[123]$/.test(t.dataset.v || '')) return; const V = U().textos.valores; sumarExamenes(V); delete V._exAviso;
+  for (const k of ['ex_1_4', 'ex_2_4', 'ex_3_1', 'ex_3_2', 'ex_3_3', 'ex_3_4']) { const el = document.querySelector('[data-v="' + k + '"]'); if (el) el.value = V[k]; } });
 $('#mTextos').addEventListener('input', e => { const t = e.target, X = U(); if (t.dataset.v) X.textos.valores[t.dataset.v] = t.value; if (t.dataset.g) X.textos.grupos[t.dataset.g] = t.value.split('\n').map(x => x.trim()).filter(Boolean); });
 $('#mTextos').addEventListener('change', async e => { if (e.target.id === 'higAdd') { const X = U(); for (const f of Array.from(e.target.files).slice(0, 2 - X.files.fotos.length)) X.files.fotos.push(await comprimir(f, 1600)); renderTextos(); } });
 $('#mTextos').addEventListener('click', e => { const i = e.target.dataset.hdel; if (i == null) return; U().files.fotos.splice(+i, 1); renderTextos(); });
