@@ -124,7 +124,14 @@ function hero() {
 }
 
 /* ================= Utilidades de lectura ================= */
-async function leerXLSX(f, opts) { return XLSX.read(new Uint8Array(await f.arrayBuffer()), Object.assign({ type: 'array', cellDates: false }, opts || {})); }
+async function leerBytes(f) {
+  let d; try { d = new Uint8Array(await f.arrayBuffer()); } catch (e) { const er = new Error('no se pudo leer: si está abierto en Excel, ciérralo y súbelo de nuevo'); er.lectura = true; throw er; }
+  const r = ZipFix.revisar(d);
+  if (r.reparado) { (window.REPARADOS = window.REPARADOS || []).push(f.name + (r.descartadas.length ? ' (se perdió solo: ' + r.descartadas.map(x => x.split('/').pop()).join(', ') + ')' : ''));
+    toast(f.name + ' venía incompleto y se reparó solo', 'ok'); }
+  return r.data;
+}
+async function leerXLSX(f, opts) { return XLSX.read(await leerBytes(f), Object.assign({ type: 'array', cellDates: false }, opts || {})); }
 function tablaHOC(wb) { const ws = wb.Sheets[wb.SheetNames[0]]; return XLSX.utils.sheet_to_json(ws, { defval: '', raw: true }); }
 async function comprimir(file, max) {
   max = max || 1280;
@@ -187,12 +194,12 @@ async function sAddFiles(list) {
   const bad = [];
   for (const f of list) {
     try {
-      const wb = await leerXLSX(f);
+      const bytes = await leerBytes(f); const wb = XLSX.read(bytes, { type: 'array', cellDates: false });
       if (wb.SheetNames.some(n => /REPORTE SEMANAL/i.test(n))) { const p = SM.leerSemanal(XLSX, wb); SS.prevName = f.name; cargarPrevSemanal(p); continue; }
-      const t = E.readTable(XLSX, new Uint8Array(await f.arrayBuffer()));
+      const t = E.readTable(XLSX, bytes);
       if (E.detectType(t.head) === 'CE') { SS.ce = t; SS.ceName = f.name; continue; }
       bad.push(f.name);
-    } catch (e) { bad.push(f.name); }
+    } catch (e) { bad.push(f.name + (e.lectura ? ' (' + e.message + ')' : '')); }
   }
   if (SS.ce && !SS.desde) { const ds = SS.ce.rows.map(r => E.parseD(r['FECHA DEL REPORTE'])).filter(Boolean); const mx = new Date(Math.max(...ds)); const w = semanaDefault(mx); SS.desde = w.desde; SS.hasta = w.hasta; $('#sDesde').value = SS.desde; $('#sHasta').value = SS.hasta; }
   msg.style.color = bad.length ? 'var(--bad)' : ''; msg.textContent = bad.length ? 'No se reconoció: ' + bad.join(', ') + '. Usa el ConsultaEvento de Safety HOC o un reporte semanal .xlsx.' : '';
@@ -362,7 +369,7 @@ async function mAddFiles_(list) {
       if (/^~\$|^\./.test(n) || !['xls', 'xlsx', 'xlsm', 'docx', 'pptx', 'jpg', 'jpeg', 'png'].includes(ext)) continue;
       if (/^(1\.-|2\.-)\s*INF\./i.test(key(n))) continue;   // informes finales de ejemplo: no son entradas
       if (['jpg', 'jpeg', 'png'].includes(ext)) { U().files.fotos.push(await comprimir(f, 1600)); usados.push(n); continue; }
-      let buf; try { buf = new Uint8Array(await f.arrayBuffer()); } catch (e) { bad.push(n + ' (no se pudo leer: si está abierto en Excel, ciérralo y súbelo de nuevo)'); continue; }
+      let buf; try { buf = await leerBytes(f); } catch (e) { bad.push(n + ' (' + e.message + ')'); continue; }
       if (ext === 'docx') { MS.sh.salud = { name: n, data: await leerSalud(buf) }; for (const u of UNI) U(u).textos = null; usados.push(n); continue; }
       if (ext === 'pptx') { const sl = PPT.leerPPT(buf); MS.sh.ppt = { name: n, slides: sl, higiene: PPT.tablasHigiene(sl) }; usados.push(n); continue; }
       const names = XLSX.read(buf, { type: 'array', bookSheets: true }).SheetNames; const K = names.map(key);
@@ -395,7 +402,7 @@ async function mAddFiles_(list) {
         MS.sh.inp = prev; usados.push(n); continue;
       }
       bad.push(n);
-    } catch (e) { console.error(e); bad.push(f.name); }
+    } catch (e) { console.error(e); bad.push(f.name + ' (el archivo está dañado y no se pudo abrir: ábrelo en Excel, usa Guardar como y súbelo de nuevo)'); }
   }
   if (fechaFL && fechaFL.mes) { MS.mes = fechaFL.mes; $('#mMes').value = MS.mes; if (fechaFL.anio) { MS.anio = fechaFL.anio; $('#mAnio').value = MS.anio; } }
   MS.listo = false; for (const u of UNI) U(u).model = null;
@@ -429,9 +436,10 @@ function cargadosHTML() {
   add('Indicadores anteriores Pallancata', P.indic && P.indic.name); add('Indicadores anteriores Selene', S.indic && S.indic.name);
   add('CPI consolidado anterior', sh.cpiFinal && sh.cpiFinal.name);
   const fotos = UNI.reduce((s, u) => s + U(u).files.fotos.length, 0); if (fotos) L.push(['Fotos', fotos + ' imagen(es)']);
-  const bad = MS.noReco || [];
+  const bad = MS.noReco || []; const rep = window.REPARADOS || [];
   if (!L.length && !bad.length) return '';
   return '<div class="sgrp cargados full"><h4>📄 Documentos cargados (' + L.length + ')</h4><table class="tbl small"><tbody>' + L.map(([q, n]) => '<tr><td>' + esc(q) + '</td><td>' + esc(n) + '</td></tr>').join('') + '</tbody></table>' +
+    (rep.length ? '<div class="okbox" style="margin-top:8px"><b>Reparados automáticamente (' + rep.length + ')</b>Venían incompletos (copia o descarga cortada). Se recuperaron todas las hojas: ' + esc(rep.join(' · ')) + '</div>' : '') +
     (bad.length ? '<div class="warnbox" style="margin-top:8px"><b>No reconocidos (' + bad.length + ')</b><ul>' + bad.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul></div>' : '') + '</div>';
 }
 function renderSlotsM() {
