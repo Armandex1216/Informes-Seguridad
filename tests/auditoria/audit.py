@@ -67,7 +67,10 @@ for tag,mes,anio,mn in casos:
     C=openpyxl.load_workbook(glob.glob(f'rc_{tag}/COF*.xlsx')[0],data_only=True)
     ok(MESES[mes-1] in C.sheetnames,f'CPI hoja del mes {C.sheetnames}')
     R=C['RESUMEN ']; vals=[R.cell(4+m,3).value for m in range(1,13)]
-    ok(vals[mes-1] and abs(vals[mes-1]-94.9993)<0.01,f'CPI RESUMEN mes {vals}')
+    # población del mes = la de cada CPI de área (octubre como insumo: 20,31,49,8,65,300,24,5,14,0,2 = 518)
+    ok(vals[mes-1] and abs(vals[mes-1]-95.03243243)<0.001,f'CPI RESUMEN mes {vals}')
+    hs=C[MESES[mes-1]]; pobs=[hs.cell(r,3).value for r in range(39,50)]
+    ok(pobs==[20,31,49,8,65,300,24,2,14,0,5],f'CPI población por área {pobs}')
     if mes==1: ok(all(v in (None,0) for v in vals[1:]),f'CPI año nuevo limpio {vals}')
     else: ok(all(v for v in vals[:mes]),f'CPI historial {vals}')
     print('  CPI', [round(v,2) if v else None for v in vals])

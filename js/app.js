@@ -589,20 +589,23 @@ function recalc() { const X = U(); X.model = M.construirMes(MS.unidad, MS.anio, 
 
 function prepararCPI() {
   const areas = M.CPI_AREAS.map(() => null); let fuente = '';
-  let meses = Array(12).fill(null), pob = cfg.mensual.poblacion.slice(), pobArchivo = false;
+  let meses = Array(12).fill(null), pob = cfg.mensual.poblacion.slice(), pobArchivo = false, pobFuente = 'Configuración';
   // plantilla del sistema: historial del año (si es el mismo año)
   if (MS.cpiPlantilla) { const f = MS.cpiPlantilla; if (f.anio === MS.anio) meses = f.meses.slice(); }
   const fin = MS.sh.cpiFinal && M.leerCpiFinal(XLSX, MS.sh.cpiFinal.wb);
-  if (fin) { if (fin.anio === MS.anio || fin.anio == null) meses = fin.meses.map((v, i) => v != null ? v : meses[i]); if (fin.poblacion && fin.poblacion.some(x => x)) { pob = fin.poblacion; pobArchivo = true; }
+  if (fin) { if (fin.anio === MS.anio || fin.anio == null) meses = fin.meses.map((v, i) => v != null ? v : meses[i]); if (fin.poblacion && fin.poblacion.some(x => x)) { pob = fin.poblacion; pobArchivo = true; pobFuente = 'CPI consolidado anterior'; }
     const wb = MS.sh.cpiFinal.wb; const sh = wb.SheetNames.find(n => M.MESES.includes(key(n)) || key(n) === 'SEPTIEMBRE');
     if (sh && (key(sh) === M.MESES[MS.mes - 1] || (key(sh) === 'SEPTIEMBRE' && MS.mes === 9))) {
       const a = XLSX.utils.sheet_to_json(wb.Sheets[sh], { header: 1, defval: '' }); const orden = ['MANTENIMIENTO', 'MEDIO AMBIENTE', 'GESTIÓN HUMANA', 'LOGISTICA', 'PLAN/INFRA', 'PROYECTOS', 'SEG. CIVIL', 'SALUD E HIGIENE', 'GESTIÓN SOCIAL', 'GEOLOGÍA BF', 'TECNOLOGÍA'];
       orden.forEach((nm, j) => { const v = [27, 28, 29, 30].map(r => +((a[r] || [])[6 + j]) || 0); const i = M.CPI_AREAS.findIndex(x => x[0] === nm); if (v.some(x => x)) areas[i] = v; }); fuente = 'CPI consolidado'; }
   }
-  if (MS.sh.cpiAreas.length) { for (const c of MS.sh.cpiAreas) { const i = c.ix != null ? c.ix : M.areaCpiIdx(c.area); if (i >= 0) areas[i] = c.v.map(v => +v || 0); } fuente = (fuente ? fuente + ' + ' : '') + MS.sh.cpiAreas.length + ' CPI de área'; }
+  // población del mes: la que trae cada CPI de área (área + contratista); las áreas sin archivo conservan la anterior
+  let nPobMes = 0;
+  if (MS.sh.cpiAreas.length) { pob = pob.slice(); for (const c of MS.sh.cpiAreas) { const i = c.ix != null ? c.ix : M.areaCpiIdx(c.area); if (i >= 0) { areas[i] = c.v.map(v => +v || 0); if (+c.poblacion > 0) { pob[i] = +c.poblacion; nPobMes++; } } }
+    if (nPobMes) { pobArchivo = true; pobFuente = nPobMes + ' CPI de área de ' + M.mesCap(MS.mes) + (nPobMes < M.CPI_REQ.length ? ' (las demás: ' + pobFuente + ')' : ''); } fuente = (fuente ? fuente + ' + ' : '') + MS.sh.cpiAreas.length + ' CPI de área'; }
   for (const u of UNI) for (let m = 1; m < MS.mes; m++) { const h = U(u).hist[m]; if (h && h.cpi && h.cpi.resultado != null) meses[m - 1] = h.cpi.resultado; }
   const prevManual = MS.cpi && MS.cpi.manual;
-  MS.cpi = { areas, poblacion: pob, pobArchivo, meses, fuente, manual: prevManual != null ? prevManual : null };
+  MS.cpi = { areas, poblacion: pob, pobArchivo, pobFuente, meses, fuente, manual: prevManual != null ? prevManual : null };
   const g = U('PALLANCATA').guardado || U('SELENE').guardado;
   if (!fuente && g && g.cpi) { MS.cpi.areas = g.cpi.areas; MS.cpi.fuente = 'Guardado en Supabase'; }
   recalcCPI();
@@ -738,13 +741,14 @@ $('#mIns').addEventListener('input', e => { const k = e.target.dataset.in; if (!
 function renderCPI() {
   const c = MS.cpi; $('#mCpiInfo').textContent = (c.fuente || 'sin datos') + ' · común a las dos unidades';
   soltarFoco($('#mCpi')); $('#mCpi').innerHTML = '<div class="tscroll"><table class="tbl tsm"><thead><tr><th>Área</th><th class="n">I</th><th class="n">II</th><th class="n">III</th><th class="n">IV</th><th class="n">Total</th><th class="n">Población</th></tr></thead><tbody>' +
-    M.CPI_AREAS.map(([n], i) => { const a = c.areas[i]; return '<tr><td>' + esc(n) + '</td>' + [0, 1, 2, 3].map(q => '<td class="n"><input class="numi" type="number" step="0.01" data-cpi="' + i + ':' + q + '" value="' + (a ? +(+a[q]).toFixed(4) : '') + '"></td>').join('') + '<td class="n"><b>' + (a ? a.reduce((s, x) => s + (+x || 0), 0).toFixed(2) : '—') + '</b></td><td class="n">' + (c.poblacion[i] || 0) + '</td></tr>'; }).join('') +
+    M.CPI_AREAS.map(([n], i) => { const a = c.areas[i]; return '<tr><td>' + esc(n) + '</td>' + [0, 1, 2, 3].map(q => '<td class="n"><input class="numi" type="number" step="0.01" data-cpi="' + i + ':' + q + '" value="' + (a ? +(+a[q]).toFixed(4) : '') + '"></td>').join('') + '<td class="n"><b>' + (a ? a.reduce((s, x) => s + (+x || 0), 0).toFixed(2) : '—') + '</b></td><td class="n"><input class="numi" type="number" min="0" step="1" data-pobm="' + i + '" value="' + (c.poblacion[i] || 0) + '" style="width:64px"></td></tr>'; }).join('') +
     '<tr class="tot"><td>PALLANCATA / SELENE</td><td colspan="4"></td><td class="n">' + (c.calc != null ? c.calc.toFixed(2) : '—') + '</td><td class="n">' + c.poblacion.reduce((s, x) => s + (+x || 0), 0) + '</td></tr></tbody></table></div>' +
-    '<div class="row" style="margin-top:10px"><label class="small" for="cpiMan" style="margin:0">Resultado a usar (%)</label><input id="cpiMan" type="number" step="0.01" class="inp sm" style="width:120px" value="' + (c.resultado != null ? c.resultado.toFixed(2) : '') + '"><span class="small muted">ponderado por la población del CPI consolidado (se edita en Configuración)</span></div>';
+    '<div class="row" style="margin-top:10px"><label class="small" for="cpiMan" style="margin:0">Resultado a usar (%)</label><input id="cpiMan" type="number" step="0.01" class="inp sm" style="width:120px" value="' + (c.resultado != null ? c.resultado.toFixed(2) : '') + '"><span class="small muted">ponderado por población · población tomada de: ' + esc(c.pobFuente || 'Configuración') + ' (se puede corregir en la tabla)</span></div>';
 }
 $('#mCpi').addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'cpiMan') { MS.cpi.manual = t.value === '' ? null : +t.value; recalcCPI(); renderCPI(); return; }
+  if (t.dataset.pobm != null) { MS.cpi.poblacion[+t.dataset.pobm] = +t.value || 0; MS.cpi.pobArchivo = true; MS.cpi.pobFuente = 'corregida a mano'; MS.cpi.manual = null; recalcCPI(); renderCPI(); return; }
   const k = t.dataset.cpi; if (!k) return; const [i, q] = k.split(':').map(Number); if (!MS.cpi.areas[i]) MS.cpi.areas[i] = [0, 0, 0, 0]; MS.cpi.areas[i][q] = +t.value || 0; MS.cpi.manual = null; recalcCPI(); renderCPI();
 });
 
