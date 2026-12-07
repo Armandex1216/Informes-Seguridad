@@ -360,6 +360,11 @@ function fichaPPTEvento(slides) {
     if (/NOMBRES? Y APELLIDOS|APELLIDOS Y NOMBRES?/.test(key(rows[0][0]))) { for (const r of rows) if (r[0] && r[1] && !inv[key(r[0])]) inv[key(r[0])] = r[1]; continue; }
     for (const r of rows) { const c = r.filter(x => x !== ''); if (c.length < 2) continue; const v = c[c.length - 1]; if (v === ':' || /^EVIDENCIA|^HALLAZGO/.test(key(c[0]))) continue; if (!campos[key(c[0])]) campos[key(c[0])] = v.replace(/^:\s*/, ''); }
   }
+  // datos generales escritos como texto: "Etiqueta<tab>: valor"
+  for (const sl of slides || []) for (const l of sl.lineas || []) {
+    const m = String(l).match(/^\s*([^:]{2,60}?)\s*:\s*(\S.*)$/); if (!m) continue;
+    const k = key(m[1].replace(/\s+/g, ' ')); if (!campos[k]) campos[k] = clean(m[2]);
+  }
   return { campos, inv };
 }
 // asigna cada PPT al evento que corresponde (código, fecha o empresa)

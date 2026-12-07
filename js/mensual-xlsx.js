@@ -259,9 +259,9 @@ function filaResumen(e, unidadTxt) {
   const tServ = iv(/TIEMPO EN (LA UNIDAD|PALLANCATA|SELENE|EL PROYECTO)/) || iv(/TIEMPO EN EL CARGO/);
   return {
     unidad: unidadTxt, cia, labor: f(/^LUGAR/) || mayus(e.lugar) || '', hora: hn != null ? hn : (hora || ''), fecha: d, circ: e.descripcion || '',
-    diag: f(/DIAGNOSTICO/), tipo, lesion: f(/SEGUN LA LESION|TIPO DE LESION|NATURALEZA/) || (inc ? 'N.A.' : ''), origen: f(/SEGUN (EL )?ORIGEN/), prev: f(/SEGUN (LA )?PREVISION/),
+    diag: f(/DIAGNOSTICO/), tipo, lesion: f(/SEGUN (LA )?LESION|TIPO DE LESION|NATURALEZA/) || (inc ? 'N.A.' : ''), origen: f(/SEGUN (EL )?ORIGEN/), prev: f(/SEGUN (LA )?PREVISION/),
     parte: f(/PARTE DEL CUERPO/) || (inc ? 'N.A.' : ''), guardia: f(/ING\.? (DE )?GUARDIA/), nombre: titulo(iv(/NOMBRES? Y APELLIDOS|APELLIDOS Y NOMBRES?/)),
-    nac: iv(/FECHA DE NACIMIENTO/), ocup: oracion(iv(/^OCUPACION/)), serv: tServ ? oracion(tServ).replace(/^0(\d)/, '$1') : '',
+    nac: e.nac ? new Date(e.nac + 'T12:00:00') : iv(/FECHA DE NACIMIENTO/), ocup: oracion(iv(/^OCUPACION/)), serv: tServ ? oracion(tServ).replace(/^0(\d)/, '$1') : '',
     area: areaF ? clean(areaF.replace(/\(.*\)/, '')) : titulo(e.areaEv || ''), turno: f(/^TURNO/) || (hn != null ? (hn >= 0.25 && hn < 0.75 ? 'Día' : 'Noche') : ''),
     dia: DIAS_SEM[d.getDay()], grado: oracion(iv(/GRADO DE INSTRUCCION/)), incap: inc ? 0 : (+e.dias || 0)
   };

@@ -39,7 +39,9 @@ function leerPPT(bytes) {
       return { cols, rows };
     });
     const textos = Array.from(d.getElementsByTagNameNS(A, 't')).map(t => t.textContent);
-    return { n: +f.match(/\d+/)[0], texto: textos.join(' '), tablas };
+    const lineas = Array.from(d.getElementsByTagNameNS(A, 'p')).filter(p => { for (let n = p.parentNode; n; n = n.parentNode) if (n.localName === 'tbl') return false; return true; })
+      .map(p => Array.from(p.getElementsByTagNameNS(A, 't')).map(t => t.textContent).join('')).filter(t => t.trim());
+    return { n: +f.match(/\d+/)[0], texto: textos.join(' '), tablas, lineas };
   });
 }
 /* diapositivas con tablas de higiene (monitoreo de gases); devuelve las tablas en orden */
