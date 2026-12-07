@@ -108,7 +108,47 @@ class Workbook {
       for (const f of Array.from(d.getElementsByTagName('c:f'))) f.textContent = fn(f.textContent, null);
     }
   }
+  /* recalcula los valores en caché de las fórmulas (SUM, AVERAGE, IFERROR, MIN, MAX, ROUND, aritmética) para que
+     el archivo muestre los números correctos aunque se abra sin recalcular (vista protegida, visores, celulares).
+     Si una fórmula no se puede evaluar, se borra su valor viejo en vez de dejar un número equivocado. */
+  recalcular() {
+    for (const sh of this.sheetList) {
+      const S = this.sheet(sh.name); if (!S || !S.doc) continue;
+      if (S._expandShared) S._expandShared();
+      const vals = new Map(), forms = [];
+      for (const c of Array.from(S.doc.getElementsByTagNameNS(NS_MAIN, 'c'))) {
+        const ref = c.getAttribute('r'); const f = c.getElementsByTagNameNS(NS_MAIN, 'f')[0];
+        if (f && f.getAttribute('t') !== 'array' && f.textContent) { forms.push({ c, ref, f: f.textContent }); vals.set(ref, null); continue; }
+        if (f) continue;
+        const v = S.get(ref); if (v != null && v !== '') vals.set(ref, v);
+      }
+      if (!forms.length) continue;
+      const res = new Map();
+      for (let pass = 0; pass < 40; pass++) {
+        let cambio = false;
+        for (const x of forms) {
+          let r; try { r = evalFormula(x.f, ref => vals.get(ref)); } catch (e) { r = { unsup: true }; }
+          const prev = res.get(x.ref);
+          if (!prev || !mismo(prev, r)) { res.set(x.ref, r); vals.set(x.ref, r && r.err ? r : (r && r.unsup ? null : r)); cambio = true; }
+        }
+        if (!cambio) break;
+      }
+      for (const x of forms) {
+        const r = res.get(x.ref); const c = x.c;
+        for (const v of Array.from(c.getElementsByTagNameNS(NS_MAIN, 'v'))) c.removeChild(v);
+        c.removeAttribute('t');
+        if (r == null || (r && r.unsup)) continue;
+        const v = S.doc.createElementNS(NS_MAIN, 'v');
+        if (r && r.err) { c.setAttribute('t', 'e'); v.textContent = r.err; }
+        else if (typeof r === 'number') v.textContent = String(r);
+        else if (typeof r === 'boolean') { c.setAttribute('t', 'b'); v.textContent = r ? '1' : '0'; }
+        else { c.setAttribute('t', 'str'); v.textContent = String(r); }
+        c.appendChild(v);
+      }
+    }
+  }
   finalize() {
+    try { this.recalcular(); } catch (e) { if (typeof console !== 'undefined') console.warn('recalcular', e); }
     // fuerza recálculo al abrir y elimina la cadena de cálculo (se reconstruye sola)
     const wb = this.xml('xl/workbook.xml');
     let cp = wb.getElementsByTagNameNS(NS_MAIN, 'calcPr')[0];
@@ -346,6 +386,77 @@ class Sheet {
   }
 }
 
-const api = { Workbook, colNum, colName, splitRef, refOf, translateFormula, mapRefs, xmlEsc };
+/* ---- evaluador pequeño de fórmulas (misma hoja) ---- */
+function mismo(a, b) { if (a && typeof a === 'object' && b && typeof b === 'object') return a.err === b.err && a.unsup === b.unsup; return a === b; }
+function evalFormula(src, get) {
+  const toks = []; let i = 0; const s = String(src).replace(/^=/, '');
+  while (i < s.length) {
+    const ch = s[i];
+    if (/\s/.test(ch)) { i++; continue; }
+    let m;
+    if ((m = /^\$?[A-Z]{1,3}\$?\d+(:\$?[A-Z]{1,3}\$?\d+)?/.exec(s.slice(i))) && !/^[A-Z]+\(/.test(s.slice(i))) { toks.push({ t: 'ref', v: m[0].replace(/\$/g, '') }); i += m[0].length; continue; }
+    if ((m = /^\d+(\.\d+)?([eE][+-]?\d+)?%?/.exec(s.slice(i)))) { let n = parseFloat(m[0]); if (m[0].endsWith('%')) n /= 100; toks.push({ t: 'num', v: n }); i += m[0].length; continue; }
+    if ((m = /^[A-Z][A-Z0-9.]*(?=\()/.exec(s.slice(i)))) { toks.push({ t: 'fn', v: m[0] }); i += m[0].length; continue; }
+    if (ch === '"') { const j = s.indexOf('"', i + 1); if (j < 0) throw 0; toks.push({ t: 'str', v: s.slice(i + 1, j) }); i = j + 1; continue; }
+    if ((m = /^(<=|>=|<>|[-+*/^(),&=<>])/.exec(s.slice(i)))) { toks.push({ t: 'op', v: m[0] }); i += m[0].length; continue; }
+    throw new Error('token');
+  }
+  let p = 0; const peek = () => toks[p], next = () => toks[p++];
+  // 1) árbol
+  function prim() {
+    const t = next(); if (!t) throw new Error('fin');
+    if (t.t === 'num' || t.t === 'str') return { k: 'lit', v: t.v };
+    if (t.t === 'ref') return t.v.includes(':') ? { k: 'rng', v: t.v } : { k: 'ref', v: t.v };
+    if (t.t === 'fn') { next(); const a = []; if (peek() && peek().v === ')') { next(); return { k: 'fn', v: t.v, a }; }
+      for (;;) { a.push(comp()); const q = next(); if (!q) throw new Error('fin'); if (q.v === ')') break; if (q.v !== ',') throw new Error('arg'); } return { k: 'fn', v: t.v, a }; }
+    if (t.v === '(') { const v = comp(); if (!next() || toks[p - 1].v !== ')') throw new Error(')'); return v; }
+    if (t.v === '-') return { k: 'neg', a: pow() }; if (t.v === '+') return pow();
+    throw new Error('prim');
+  }
+  function bin(sub, ops) { return () => { let v = sub(); while (peek() && ops.includes(peek().v)) { const o = next().v; v = { k: 'op', o, a: v, b: sub() }; } return v; }; }
+  const pow = bin(prim, ['^']), mul = bin(pow, ['*', '/']), add = bin(mul, ['+', '-']), cat = bin(add, ['&']), comp = bin(cat, ['=', '<>', '<', '>', '<=', '>=']);
+  const ast = comp(); if (p !== toks.length) throw new Error('resto');
+  // 2) evaluación
+  const ERR = e => ({ err: e }); const isErr = x => x && typeof x === 'object' && x.err;
+  const num = x => { if (isErr(x)) throw x; if (x == null || x === '') return 0; if (typeof x === 'number') return x; if (typeof x === 'boolean') return x ? 1 : 0; const n = Number(x); if (isNaN(n)) throw ERR('#VALUE!'); return n; };
+  const rango = r => { const [a, b] = r.split(':'); const A = splitRef(a), B = splitRef(b); const out = [];
+    for (let rr = Math.min(A.r, B.r); rr <= Math.max(A.r, B.r); rr++) for (let cc = Math.min(A.c, B.c); cc <= Math.max(A.c, B.c); cc++) out.push(get(refOf(cc, rr))); return out; };
+  const lista = a => { const out = []; for (const n of a) { if (n.k === 'rng') out.push(...rango(n.v).map(v => ({ v, r: true }))); else out.push({ v: ev(n), r: false }); } return out; };
+  const nums = a => { const o = []; for (const x of lista(a)) { if (isErr(x.v)) throw x.v; if (x.r) { if (typeof x.v === 'number') o.push(x.v); } else o.push(num(x.v)); } return o; };
+  const FN = {
+    SUM: a => nums(a).reduce((t, x) => t + x, 0),
+    AVERAGE: a => { const v = nums(a); if (!v.length) throw ERR('#DIV/0!'); return v.reduce((t, x) => t + x, 0) / v.length; },
+    MIN: a => { const v = nums(a); return v.length ? Math.min(...v) : 0; },
+    MAX: a => { const v = nums(a); return v.length ? Math.max(...v) : 0; },
+    COUNT: a => lista(a).filter(x => typeof x.v === 'number').length,
+    ROUND: a => { const k = Math.pow(10, num(ev(a[1]))); return Math.round(num(ev(a[0])) * k) / k; },
+    ABS: a => Math.abs(num(ev(a[0]))),
+    IFERROR: a => { let v; try { v = ev(a[0]); } catch (e) { if (isErr(e)) v = e; else throw e; } return isErr(v) ? ev(a[1]) : v; },
+    IF: a => { const c = ev(a[0]); if (isErr(c)) throw c; const ok = typeof c === 'string' ? c !== '' : !!num(c); return ok ? (a[1] ? ev(a[1]) : true) : (a[2] ? ev(a[2]) : false); }
+  };
+  function ev(n) {
+    switch (n.k) {
+      case 'lit': return n.v;
+      case 'ref': { const v = get(n.v); if (isErr(v)) throw v; return v == null ? 0 : v; }
+      case 'rng': throw new Error('rango suelto');
+      case 'neg': return -num(ev(n.a));
+      case 'fn': { const f = FN[n.v]; if (!f) throw new Error('fn ' + n.v); return f(n.a); }
+      case 'op': {
+        if (n.o === '&') { const a = ev(n.a), b = ev(n.b); if (isErr(a)) throw a; if (isErr(b)) throw b; return String(a) + String(b); }
+        if (['=', '<>', '<', '>', '<=', '>='].includes(n.o)) { const a = ev(n.a), b = ev(n.b); if (isErr(a)) throw a; if (isErr(b)) throw b;
+          return n.o === '=' ? a == b : n.o === '<>' ? a != b : n.o === '<' ? a < b : n.o === '>' ? a > b : n.o === '<=' ? a <= b : a >= b; }
+        const a = num(ev(n.a)), b = num(ev(n.b));
+        if (n.o === '+') return a + b; if (n.o === '-') return a - b; if (n.o === '*') return a * b; if (n.o === '^') return Math.pow(a, b);
+        if (b === 0) throw ERR('#DIV/0!'); return a / b;
+      }
+    }
+    throw new Error('nodo');
+  }
+  let r; try { r = ev(ast); } catch (e) { if (isErr(e)) return e; throw e; }
+  if (typeof r === 'number' && !isFinite(r)) return { err: '#NUM!' };
+  return r;
+}
+
+const api = { evalFormula, Workbook, colNum, colName, splitRef, refOf, translateFormula, mapRefs, xmlEsc };
 if (isNode) module.exports = api; else root.XlsxPatch = api;
 })(typeof window !== 'undefined' ? window : globalThis);
