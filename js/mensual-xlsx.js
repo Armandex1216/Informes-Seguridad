@@ -156,6 +156,12 @@ function escribirIndicadores(buf, ind) {
   if (nuevoAnio) for (let m = 1; m <= 12; m++) for (const r of [4, 5, 6, 7, 8]) S.set(colMes(m) + r, null);
   const cI = m => C(3 + m);
   if (nuevoAnio) { for (let m = 1; m <= 12; m++) { S.set('C' + (13 + m), null); for (const r of [37, 39, 41, 42, 43, 45, 46, 48, 49, 51, 52]) S.set(cI(m) + r, null); } }
+  // historial de inspecciones: si una celda de un mes trae una fórmula heredada (p. ej. enero '=C33' que apunta al
+  // cuadro de clasificación del mes), se deja su valor fijo para que no cambie al llenar el mes actual
+  for (const r of [37, 39, 41, 42, 43, 45, 46, 48, 49, 51, 52]) for (let m = 1; m <= 12; m++) {
+    const ref = cI(m) + r; const c = S.cell(ref, false);
+    if (c && c.getElementsByTagNameNS(c.namespaceURI, 'f').length) { const v = S.get(ref); S.set(ref, v == null || v === '' ? null : v); }
+  }
   const putMes = (m, x) => {
     S.set(colMes(m) + 4, x.leves || 0); S.set(colMes(m) + 5, x.atp || 0); S.set(colMes(m) + 6, x.mortales || 0); S.set(colMes(m) + 7, x.dias || 0); S.set(colMes(m) + 8, x.hht || 0);
     S.set('C' + (13 + m), x.incidentes || 0);
@@ -172,7 +178,7 @@ function escribirIndicadores(buf, ind) {
   S.set('B28', MESES[mes - 1]);
   S.set('C30', i.A || 0); S.set('C31', i.M || 0); S.set('C32', i.B || 0);
   [['30', i.A, i.levA], ['31', i.M, i.levM], ['32', i.B, i.levB]].forEach(([r, t, l]) => {
-    if (t) { S.set('D' + r, (l || 0) / t); S.setFormula('E' + r, '1-D' + r); return; }
+    if (t) { S.set('D' + r, (l || 0) / t); S.setFormula('E' + r, '1-D' + r); if (typeof S.get('F' + r) === 'string') S.set('F' + r, 0); return; }
     const d = S.get('D' + r);
     if (typeof d === 'string' && /N\.?\s*A/i.test(d)) { S.set('E' + r, 'N.A.'); return; }   // el formato usa N.A cuando no hay observaciones
     S.set('D' + r, 1); S.setFormula('E' + r, '1-D' + r);

@@ -51,6 +51,11 @@
     ]
    },
    {
+    "id": "salud_psico",
+    "titulo": "Salud · Psicología ocupacional (se toma del informe del policlínico; vacío = no sale)",
+    "items": []
+   },
+   {
     "id": "salud_concl",
     "titulo": "Salud ocupacional · conclusiones",
     "items": [
@@ -330,7 +335,9 @@
    "cap_4_4": "196",
    "aus_1": "03",
    "aus_2": "26",
-   "aus_3": "29"
+   "aus_3": "29",
+   "cap_2_0": "CAP. INTERNA (10 min)",
+   "cap_3_0": "CAP. EXTERNA (15 min)"
   },
   "imagenes": {
    "hig1": "word/media/image1.png",

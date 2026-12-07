@@ -346,7 +346,10 @@ function datosPPTEvento(texto) {
   const codigos = (k.match(/\b[A-Z]{2,5}-?\d{3,}[-\d]*\b/g) || []);
   const d = k.match(/(\d{1,3})\s*DIAS?\s*(PERDIDOS|DE DESCANSO|DE INCAPACIDAD|DE DESCANSO MEDICO)|DESCANSO MEDICO (DE |POR )?(\d{1,3})\s*DIAS?/);
   const dias = d ? +(d[1] || d[4]) : null;
-  return { fechas: [...new Set(fechas)], codigos, dias };
+  // "Según el tipo : 06. Choques contra ..." = tipo de la Tabla 10 del Anexo 31
+  const t = k.match(/SEGUN EL TIPO\s*:?\s*(\d{1,2})\b/); const tipo = t && +t[1] >= 1 && +t[1] <= 22 ? +t[1] : null;
+  const n = k.match(/(INCIDENTE|ACCIDENTE[A-Z ]*|ACTP|ATP)\s*N\s*[°ºO.]*\s*(\d{1,3})/); const numero = n ? n[0].replace(/\s+/g, ' ') : null;
+  return { fechas: [...new Set(fechas)], codigos, dias, tipo, numero };
 }
 // asigna cada PPT al evento que corresponde (código, fecha o empresa)
 function emparejarPPTEventos(eventos, ppts) {
@@ -444,8 +447,8 @@ function inspeccionesMes(inpRows, igeRows, unidadId, year, month, opts) {
 /* conteos por clase a partir de la clasificación de cada observación ({id: 'A'|'M'|'B'}) */
 function conteoClases(obsLista, clases) {
   const r = { A: 0, M: 0, B: 0, levA: 0, levM: 0, levB: 0, procA: 0, procM: 0, procB: 0, sinClase: 0 };
-  // el nivel de riesgo se elige a mano: las que aún no lo tienen no entran en A/M/B
-  for (const o of obsLista) { if (o.repetida) continue; const c = clases && clases[o.id]; if (!c) { r.sinClase++; continue; } r[c]++; if (o.cerrada) r['lev' + c]++; else r['proc' + c]++; }
+  // el nivel de riesgo se elige a mano; si alguna queda sin elegir se usa la sugerencia del sistema (para que el cuadro cuadre)
+  for (const o of obsLista) { if (o.repetida) continue; let c = clases && clases[o.id]; if (!c) { r.sinClase++; c = o.auto || 'B'; } r[c]++; if (o.cerrada) r['lev' + c]++; else r['proc' + c]++; }
   return r;
 }
 /* incidentes/accidentes del año hasta el mes, por clase (para cruzar con los acumulados) */

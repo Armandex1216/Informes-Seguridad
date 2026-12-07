@@ -56,7 +56,7 @@ $('#fLogin').onsubmit = async e => {
 
 /* ================= Configuración ================= */
 const LS = 'inf-seg-cfg-v2';
-const DEF_MENSUAL = { rucs: {}, empresaMap: {}, excluirVisitas: M.EXCLUIR_VISITAS.slice(), inspModo: 'areaDia', excluirIGE: ['CARLOS BUSTAMANTE', 'JOSE ARANGO'], firmantes: { PALLANCATA: { nombre: 'Carlos Bustamante Navarrete', cargo: 'Jefe de Seguridad Industrial' }, SELENE: { nombre: 'José Arango', cargo: 'Jefe de Seguridad Industrial' } }, poblacion: [20, 30, 45, 10, 70, 330, 24, 5, 14, 0, 2] };
+const DEF_MENSUAL = { rucs: {}, empresaMap: {}, excluirVisitas: M.EXCLUIR_VISITAS.slice(), inspModo: 'areaDia', excluirIGE: ['CARLOS BUSTAMANTE', 'JOSE ARANGO'], firmantes: { PALLANCATA: { nombre: 'José Grabiel Arango Hernández', cargo: 'Gerente del Programa de Seguridad y Salud Ocupacional' }, SELENE: { nombre: 'José Grabiel Arango Hernández', cargo: 'Gerente del Programa de Seguridad y Salud Ocupacional' } }, poblacion: [20, 30, 45, 10, 70, 330, 24, 5, 14, 0, 2] };
 function cfgDefault() { const d = JSON.parse(JSON.stringify(E.DEFAULT_CONFIG)); d.plazos = { ALTO: 1, MEDIO: 3, BAJO: 7 }; d.cortos = Object.assign({}, SM.CORTOS); d.mensual = JSON.parse(JSON.stringify(DEF_MENSUAL)); return d; }
 let cfg; try { cfg = JSON.parse(localStorage.getItem(LS)) || null; } catch (e) { cfg = null; }
 if (!cfg || cfg.version !== E.DEFAULT_CONFIG.version) cfg = cfgDefault();
@@ -506,12 +506,14 @@ async function leerSalud(bytes) {
     if (el.localName === 'p') { const t = txt(el); if (t) items.push({ p: t }); }
     if (el.localName === 'tbl') items.push({ t: Array.from(el.getElementsByTagNameNS(W, 'tr')).map(tr => Array.from(tr.getElementsByTagNameNS(W, 'tc')).map(txt)) });
   }
-  const out = { resumen: [], realizo: [], concl: [], tablas: [] }; let sec = '';
+  const out = { resumen: [], realizo: [], concl: [], tablas: [], psico: [] }; let sec = '';
   for (const it of items) {
     if (it.t) { out.tablas.push(it.t); continue; }
     const k = key(it.p);
     if (/^RESUMEN EJECUTIVO/.test(k)) { sec = 'res'; continue; }
-    if (/EXAMENES OCUPACIONALES EN UNIDAD|^CAPACITACION|^CUADRO MENSUAL|^DIAS DE AUSENTISMO|^HIGIENE|^PSICOLOGIA|^SALUD OCUPACIONAL/.test(k)) { sec = ''; continue; }
+    if (/^PSICOLOGIA/.test(k)) { sec = 'psi'; continue; }
+    if (sec === 'psi' && !/^CONCLUSIONES|^HIGIENE/.test(k)) { out.psico.push(it.p); continue; }   // dentro de psicología, "Capacitaciones:" no es otra sección
+    if (/EXAMENES OCUPACIONALES EN UNIDAD|^CAPACITACION|^CUADRO MENSUAL|^DIAS DE AUSENTISMO|^HIGIENE|^SALUD OCUPACIONAL/.test(k)) { sec = ''; continue; }
     if (/^CONCLUSIONES/.test(k)) { sec = 'con'; continue; }
     if (sec === 'res') {
       if (/^SE REALIZO:?$/.test(k)) { out.resumen.push(it.p); sec = 'rea'; continue; }
@@ -519,6 +521,32 @@ async function leerSalud(bytes) {
       out.resumen.push(it.p);
     } else if (sec === 'rea') out.realizo.push(it.p);
     else if (sec === 'con') out.concl.push(it.p);
+    else if (sec === 'psi') out.psico.push(it.p);
+  }
+  return out;
+}
+// sección de psicología: líneas del Word ("Evaluaciones:", "Conductores / Operadores: 25", "Altura: 118", "Capacitaciones:", "Tema: …")
+// + detalle de la capacitación desde la tabla del PPT (fecha, personas, minutos → H/H)
+function psicologia(lineas, slides) {
+  const caps = [];
+  for (const sl of slides || []) for (const tb of sl.tablas || []) {
+    const rows = tb.rows.map(r => r.cells.map(c => (c.text || '').replace(/\s+/g, ' ').trim()));
+    const hi = rows.findIndex(r => r.some(c => /TEMA DE CAPACITACION/.test(key(c))) && r.some(c => /PERSONAS/.test(key(c))));
+    if (hi < 0) continue; const H = rows[hi].map(key); const col = re => H.findIndex(h => re.test(h));
+    const cF = col(/^FECHA/), cT = col(/TEMA/), cP = col(/PERSONAS/), cM = col(/MINUTO/), cHH = col(/HORAS HOMBRE/);
+    for (const r of rows.slice(hi + 1)) { if (!r[cT] || /TOTAL/.test(key(r[cT]))) continue; const per = parseFloat(r[cP]) || 0, min = parseFloat(r[cM]) || 0;
+      caps.push({ fecha: r[cF] || '', tema: r[cT], personas: per, hh: min ? Math.round(per * min / 60 * 100) / 100 : (parseFloat(r[cHH]) || 0) }); }
+  }
+  const out = []; let sub = '';
+  const frase = t => { t = t.trim(); return t.charAt(0).toUpperCase() + t.slice(1).toLowerCase(); };
+  for (const l of lineas) { const k = key(l);
+    if (/^SE REALIZO:?$/.test(k)) continue;
+    if (/^EVALUACIONES:?$/.test(k)) { sub = 'ev'; continue; } if (/^CAPACITACIONES?:?$/.test(k)) { sub = 'cap'; continue; }
+    const m = l.match(/^(.+?):\s*(.+)$/);
+    if (sub === 'ev' && m) { out.push('Evaluaciones psicológicas ' + (/ALTURA/.test(key(m[1])) ? 'para trabajos en altura' : 'a ' + m[1].trim().toLowerCase()) + ': ' + m[2].trim()); continue; }
+    if (sub === 'cap' && m && /^TEMA/.test(key(m[1]))) { const tema = m[2].trim(); const c = caps.find(x => key(x.tema).includes(key(tema).slice(0, 12)) || key(tema).includes(key(x.tema).slice(0, 12)));
+      out.push('Capacitación en salud mental, tema: ' + frase(tema.replace(/^prevencion consumo/i, 'Prevención del consumo').replace(/^prevención consumo/i, 'Prevención del consumo')) + (c ? ' (' + c.fecha + '), con ' + c.personas + ' participantes y ' + String(c.hh).replace(/\.0+$/, '') + ' H/H.' : '.')); continue; }
+    out.push(l);
   }
   return out;
 }
@@ -572,7 +600,8 @@ async function calcUnidad(u) {
   }
   { const pp = MS.sh.pptEv || []; const ix = M.emparejarPPTEventos(X.eventos, pp);
     X.eventos.forEach((e, i) => { const p = ix[i] != null ? pp[ix[i]] : null; e.ppt = p ? p.name : null;
-      if (p && p.datos.dias && e.clase === 'ATP' && !(+e.dias > 0)) { e.dias = p.datos.dias; e.diasDePPT = true; } }); }
+      if (p && p.datos.dias && e.clase === 'ATP' && !(+e.dias > 0)) { e.dias = p.datos.dias; e.diasDePPT = true; }
+      if (p && p.datos.tipo && !e.tipoTabla) { e.tipoTabla = p.datos.tipo; e.tipoDePPT = true; } }); }
   X.model = M.construirMes(u, MS.anio, MS.mes, { fl: X.fl, previo, eventos: X.eventos }, cfgMensual(u));
   const hayInsp = !!(MS.sh.inp || MS.sh.ige);
   const ins = hayInsp ? M.inspeccionesMes(MS.sh.inp ? MS.sh.inp.rows : [], MS.sh.ige ? MS.sh.ige.rows : [], u, MS.anio, MS.mes, { modo: cfg.mensual.inspModo, excluir: cfg.mensual.excluirIGE })
@@ -612,7 +641,7 @@ function prepararCPI() {
 }
 function recalcCPI() { const c = MS.cpi; if (!c.pobArchivo) c.poblacion = cfg.mensual.poblacion.slice(); c.calc = c.areas.some(a => a) ? M.cpiPonderado(c.areas.map(a => a ? a.reduce((s, x) => s + (+x || 0), 0) : null), c.poblacion) : null; c.resultado = c.manual != null ? c.manual : c.calc; }
 
-function firma(u) { const f = cfg.mensual.firmantes = cfg.mensual.firmantes || JSON.parse(JSON.stringify(DEF_MENSUAL.firmantes)); if (!f[u]) f[u] = JSON.parse(JSON.stringify(DEF_MENSUAL.firmantes[u])); return f[u]; }
+function firma(u) { const f = cfg.mensual.firmantes = cfg.mensual.firmantes || JSON.parse(JSON.stringify(DEF_MENSUAL.firmantes)); if (!f[u] || /^(CARLOS BUSTAMANTE NAVARRETE|JOSE ARANGO)$/.test(key(f[u].nombre))) f[u] = JSON.parse(JSON.stringify(DEF_MENSUAL.firmantes[u])); return f[u]; }
 // tabla de exámenes: total de cada fila = ingreso + periódico + retiro; fila TOTAL = CIA + contratas (mismo formato 00)
 function sumarExamenes(V) {
   const n = k => { const x = parseInt(String(V[k] == null ? '' : V[k]).replace(/\D/g, ''), 10); return isNaN(x) ? 0 : x; };
@@ -621,20 +650,40 @@ function sumarExamenes(V) {
   for (const r of [1, 2]) V['ex_' + r + '_4'] = f(n('ex_' + r + '_1') + n('ex_' + r + '_2') + n('ex_' + r + '_3'));
   for (let c = 1; c <= 4; c++) V['ex_3_' + c] = f(n('ex_1_' + c) + n('ex_2_' + c));
 }
+// lecciones aprendidas: una fila por cada evento del mes (numeración corporativa por fecha, o el N° del PPT del evento)
+function agregarEventosLecc(u, t) {
+  const etiqueta = c => c === 'ATP' ? 'ACTP' : c === 'LEVE' ? 'Accidente leve' : c === 'MORTAL' ? 'Accidente mortal' : c === 'DAP' ? 'Daño a la propiedad' : 'Incidente';
+  const num = new RegExp('^(.+?)\\s*N\\s*[°º]\\s*(\\d+)', 'i');
+  const max = {}; for (const uu of UNI) { const tt = uu === u ? t : U(uu).textos; for (const r of ((tt && tt.lecc) || DEFAULTS[uu].lecc || [])) { if (r.nuevo) continue; const m = String(r.evento || '').match(num); if (m) { const k = key(m[1]); max[k] = Math.max(max[k] || 0, +m[2]); } } }
+  const ev = eventosDelMes().sort((a, b) => a.fecha.localeCompare(b.fecha));
+  const pp = MS.sh.pptEv || []; const ix = M.emparejarPPTEventos(ev, pp);
+  ev.forEach((e, i) => { const lb = etiqueta(e.clase); let n = null;
+    const p = ix[i] != null ? pp[ix[i]] : null; const pm = p && p.datos.numero && p.datos.numero.match(/(\d+)\s*$/);
+    if (pm) n = +pm[1]; else { max[key(lb)] = (max[key(lb)] || 0) + 1; n = max[key(lb)]; }
+    if (pm) max[key(lb)] = Math.max(max[key(lb)] || 0, n);
+    e.nombre = lb + ' N° ' + n; });
+  const mios = ev.filter(e => e.unidad === u); if (!mios.length) return;
+  t.lecc = (t.lecc || []).filter(r => String(r.evento).trim() !== '-');
+  for (const e of mios) if (!t.lecc.some(r => key(r.evento) === key(e.nombre))) t.lecc.push({ evento: e.nombre, impl: '00', proc: '00', total: '00', nuevo: true });
+}
 function textosIniciales(u) {
   const D = JSON.parse(JSON.stringify(DEFAULTS[u])); const X = U(u);
   const prev = X.hist[MS.mes - 1] && X.hist[MS.mes - 1].textos; const g = X.guardado && X.guardado.textos; const base = g || prev;
-  const t = { grupos: {}, lecc: D.lecc, aud: D.aud, valores: D.valores, firmante: firma(u).nombre, cargo: firma(u).cargo, dap: 0, dapA: 0, eo: 0, eoA: 0 };
+  const t = { grupos: {}, lecc: JSON.parse(JSON.stringify(D.lecc)), aud: JSON.parse(JSON.stringify(D.aud)), valores: Object.assign({}, D.valores), firmante: firma(u).nombre, cargo: firma(u).cargo, dap: 0, dapA: 0, eo: 0, eoA: 0 };
   for (const gr of D.grupos) t.grupos[gr.id] = gr.items.slice();
   if (base) { Object.assign(t.valores, base.valores || {}); if (base.lecc) t.lecc = base.lecc; if (base.aud) t.aud = base.aud; for (const k in (base.grupos || {})) t.grupos[k] = base.grupos[k]; ['dap', 'dapA', 'eo', 'eoA'].forEach(k => { if (base[k] != null) t[k] = base[k]; }); }
   if (!g && prev) { t.dapA = prev.dapA || 0; t.eoA = prev.eoA || 0; t.dap = 0; t.eo = 0; }
+  agregarEventosLecc(u, t);
   const s = MS.sh.salud && MS.sh.salud.data;
   if (s && D.grupos.some(x => x.id === 'salud_resumen')) {
     if (s.resumen.length) t.grupos.salud_resumen = s.resumen; if (s.realizo.length) t.grupos.salud_realizo = s.realizo; if (s.concl.length) t.grupos.salud_concl = s.concl;
     const [ex, cap, aus] = s.tablas; const V = t.valores;
     if (ex) { for (let r = 1; r <= 3; r++) for (let c = 1; c <= 4; c++) if (ex[r] && ex[r][c] != null) V['ex_' + r + '_' + c] = ex[r][c];
       const antes = V.ex_3_4; sumarExamenes(V); if (String(+antes) !== String(+V.ex_3_4) && antes != null && antes !== '') V._exAviso = 'El Word de salud tenía ' + antes + ' exámenes en total; la suma da ' + V.ex_3_4 + ' (se corrigió).'; }
-    if (cap) { const rows = cap.filter(r => /CAP\.|TOTAL/i.test(r[0] || '')); rows.slice(0, 3).forEach((r, i) => { for (let c = 1; c <= 4; c++) if (r[c] != null) V['cap_' + (i + 2) + '_' + c] = r[c]; }); }
+    if (cap) { // filas por nombre: interna → 2, externa → 3, total → 4; la que no venga en el Word se quita del informe
+      const fila = re => cap.find(r => re.test(key(r[0] || '')));
+      [[/INTERNA/, 2], [/EXTERNA/, 3], [/^TOTAL/, 4]].forEach(([re, i]) => { const r = fila(re); for (let c = 0; c <= 4; c++) V['cap_' + i + '_' + c] = r ? (r[c] == null ? '' : r[c]) : (c === 0 ? '__QUITAR__' : ''); }); }
+    if (s.psico && s.psico.length) { t.grupos.salud_psico = psicologia(s.psico, MS.sh.ppt && MS.sh.ppt.slides); }
     if (aus) for (let r = 1; r <= 3; r++) if (aus[r] && aus[r][1] != null) V['aus_' + r] = aus[r][1];
   }
   const mesTxt = M.MESES[MS.mes - 1].toLowerCase();
@@ -668,7 +717,7 @@ function renderRevision() {
   if (!MS.sh.ce) w.push('Falta el ConsultaEvento del año: los accidentes e incidentes del mes no se cargaron.');
   if (!MS.sh.inp) w.push('Sin INPListaExcel: las inspecciones planeadas quedan en cero (puedes escribirlas a mano).');
   { const sinPPT = X.eventos.filter(e => e.clase !== 'NO' && !e.ppt); if (sinPPT.length) w.push(sinPPT.length + ' evento(s) sin PPT: ' + sinPPT.map(e => (e.codigo || 'manual') + ' (' + e.fecha.split('-').reverse().join('/') + ')').join(', ') + '. Es opcional: si lo tienes, súbelo; si no, revisa a mano el tipo y los días de ese evento.'); }
-  { const sc = X.inspObs.filter(o => !o.repetida && !X.clases[o.id]).length; if (sc) w.push(sc + ' observación(es) de inspección sin nivel de riesgo (A/M/B): elígelo en Inspecciones; mientras tanto no entran en el cuadro de clasificación.'); }
+  { const sc = X.inspObs.filter(o => !o.repetida && !X.clases[o.id]).length; if (sc) w.push(sc + ' observación(es) de inspección sin nivel de riesgo elegido: se está usando la sugerencia del sistema. Revísalas en Inspecciones y elige A, M o B según el Excel de cada inspección.'); }
   if (!MS.sh.ige) w.push('Sin IGEListaExcel: no se suman las inspecciones gerenciales de los líderes de área.');
   if (MS.sh.inp && X.inspDet && !X.inspDet.planeadasFilas) w.push(M.UNIDADES[MS.unidad].nombre + ' no tiene inspecciones planeadas en el INP de ' + M.mesCap(MS.mes) + '. Si se hicieron en formato físico, escribe a mano las inspecciones y observaciones.');
   const otroMes = MS.sh.cpiAreas.filter(c => c.mesN && c.mesN !== MS.mes);
@@ -709,7 +758,7 @@ function renderEventos() {
   const el = $('#mEv');
   if (!X.eventos.length) { el.innerHTML = '<p class="small muted" style="margin:0">' + (MS.sh.ce ? 'Sin accidentes ni incidentes en Safety HOC para ' + M.mesCap(MS.mes) + '.' : 'Sin ConsultaEvento cargado.') + ' Si hubo alguno, agrégalo.</p>'; return; }
   el.innerHTML = '<div class="tscroll"><table class="tbl tsm"><thead><tr><th>Fecha</th><th>Código / descripción</th><th>Clase</th><th>Empresa</th><th>Tipo (tabla)</th><th class="n">Días perdidos</th><th></th></tr></thead><tbody>' +
-    X.eventos.map((e, i) => '<tr><td><input type="date" class="selc" data-ev="' + i + '" data-k="fecha" value="' + esc(e.fecha) + '"></td><td><b>' + esc(e.codigo || 'Manual') + '</b><br><small>' + esc((e.descripcion || '').slice(0, 140)) + '</small>' + (e.clase === 'NO' ? '' : e.ppt ? '<br><small class="tag tag-ok" title="' + esc(e.ppt) + '">PPT: ' + esc(e.ppt.slice(0, 40)) + '</small>' + (e.diasDePPT ? ' <small class="muted">días tomados del PPT</small>' : '') : '<br><small class="tag">sin PPT</small>') + (e.nota ? '<br><small style="color:var(--bad)">' + esc(e.nota) + '</small>' : '') + '</td>' +
+    X.eventos.map((e, i) => '<tr><td><input type="date" class="selc" data-ev="' + i + '" data-k="fecha" value="' + esc(e.fecha) + '"></td><td><b>' + esc(e.codigo || 'Manual') + '</b><br><small>' + esc((e.descripcion || '').slice(0, 140)) + '</small>' + (e.clase === 'NO' ? '' : e.ppt ? '<br><small class="tag tag-ok" title="' + esc(e.ppt) + '">PPT: ' + esc(e.ppt.slice(0, 40)) + '</small>' + (e.diasDePPT ? ' <small class="muted">días tomados del PPT</small>' : '') + (e.tipoDePPT ? ' <small class="muted">tipo tomado del PPT</small>' : '') : '<br><small class="tag">sin PPT</small>') + (e.nota ? '<br><small style="color:var(--bad)">' + esc(e.nota) + '</small>' : '') + '</td>' +
       '<td><select class="selc" data-ev="' + i + '" data-k="clase">' + CLS.map(([k, v]) => '<option value="' + k + '"' + (e.clase === k ? ' selected' : '') + '>' + esc(v) + '</option>').join('') + '</select></td>' +
       '<td><select class="selc" data-ev="' + i + '" data-k="empresa">' + (emps.some(x => key(x) === key(e.empresa)) || M.matchEmpresa(e.empresa, emps) >= 0 ? '' : '<option selected>' + esc(e.empresa) + '</option>') + emps.map(x => '<option' + ((key(x) === key(e.empresa) || (e.empresa !== 'CIA' && emps[M.matchEmpresa(e.empresa, emps)] === x)) ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></td>' +
       '<td><select class="selc" data-ev="' + i + '" data-k="tipoTabla"><option value="">—</option>' + Array.from({ length: 22 }, (_, k) => '<option' + (+e.tipoTabla === k + 1 ? ' selected' : '') + '>' + (k + 1) + '</option>').join('') + '</select></td>' +
@@ -735,7 +784,7 @@ function renderInsp() {
     '<div class="row" style="gap:6px;margin-bottom:6px;flex-wrap:wrap"><button class="btn btn-line mini" data-todas="AUTO">Borrar todas las elegidas</button><span class="small muted">A = alto · M = medio · B = bajo</span></div>' +
     '<div class="tscroll" style="max-height:380px"><table class="tbl tsm"><thead><tr><th>Inspección</th><th>Observación</th><th>Estado</th><th>Clase</th></tr></thead><tbody>' +
     X.inspObs.map(o => { if (o.repetida) return '<tr style="opacity:.55"><td><b>' + esc(o.codigo.replace(/^.*-(\d+)$/, '$1')) + '</b><br><small>' + esc(o.area) + '</small></td><td><small>' + o.n + '. ' + esc(o.texto.slice(0, 170)) + '</small></td><td colspan="2"><span class="tag">repetida · no cuenta</span></td></tr>';
-      const man = X.clases[o.id]; const c = man || ''; return '<tr' + (man ? '' : ' class="sinclase"') + '><td><b>' + esc(o.codigo.replace(/^.*-(\d+)$/, '$1')) + '</b> <small>' + (o.fuente === 'IGE' ? 'IGE' : 'INP') + '</small><br><small>' + esc(o.area) + '</small></td><td><small>' + o.n + '. ' + esc(o.texto.slice(0, 170)) + '</small><br><small class="muted">' + (man ? '' : '<b style="color:var(--bad,#b3261e)">sin nivel de riesgo</b> · referencia: ' + esc(o.motivo) + ' (' + o.auto + ')') + '</small></td><td>' + (o.cerrada ? '<span class="tag tag-ok">levantada</span>' : '<span class="tag tag-warn">en proceso</span>') + '</td><td><div class="segs">' +
+      const man = X.clases[o.id]; const c = man || ''; return '<tr' + (man ? '' : ' class="sinclase"') + '><td><b>' + esc(o.codigo.replace(/^.*-(\d+)$/, '$1')) + '</b> <small>' + (o.fuente === 'IGE' ? 'IGE' : 'INP') + '</small><br><small>' + esc(o.area) + '</small></td><td><small>' + o.n + '. ' + esc(o.texto.slice(0, 170)) + '</small><br><small class="muted">' + (man ? '' : '<b style="color:var(--bad,#b3261e)">sin elegir</b> · si no eliges, se usa la sugerencia: <b>' + o.auto + '</b> (' + esc(o.motivo) + ')') + '</small></td><td>' + (o.cerrada ? '<span class="tag tag-ok">levantada</span>' : '<span class="tag tag-warn">en proceso</span>') + '</td><td><div class="segs">' +
       ['A', 'M', 'B'].map(k => '<button data-cl="' + esc(o.id) + '" data-v="' + k + '" class="' + (c === k ? 'on' : '') + '">' + k + '</button>').join('') + '</div></td></tr>'; }).join('') + '</tbody></table></div>' : '';
   soltarFoco($('#mIns')); $('#mIns').innerHTML = '<div class="g3">' + f('realizadas', 'Inspecciones realizadas') + f('observaciones', 'N° de observaciones') + '<div></div>' + f('A', 'Clase A') + f('M', 'Clase M') + f('B', 'Clase B') + f('levA', 'A levantadas') + f('levM', 'M levantadas') + f('levB', 'B levantadas') + f('procA', 'A en proceso') + f('procM', 'M en proceso') + f('procB', 'B en proceso') + '</div>' + tablaInsp + tabla;
 }
@@ -834,8 +883,9 @@ function datosDoc(u) {
   const base = Object.assign({}, DG.datosIndicadores(T, { dap: t.dap, dapA: t.dapA, eo: t.eo, eoA: t.eoA, eol: 0, eolA: 0 }), {
     resumen: DG.resumenEjecutivo(mesN, T, { dap: t.dap }), firmante: t.firmante, cargo: t.cargo, MESANIO: mesN + ' ' + MS.anio, MES: mesN, MesCap: M.mesCap(MS.mes), anio: MS.anio });
   const ej = Object.assign({}, base, { cpiTexto: 'CPI del mes de ' + mesN.toLowerCase() + ', se obtuvo ' + cpiPct + '%.' });
-  const me = Object.assign({}, base, t.valores, { lecc: t.lecc, aud: t.aud, cpiTexto: 'El resultado de la evaluación de CPI del mes de ' + mesN.toLowerCase() + ' es de ' + (MS.cpi.resultado != null ? (Math.round(MS.cpi.resultado * 100) / 100) : '—') + '%.' });
+  const me = Object.assign({}, base, t.valores, { lecc: t.lecc, aud: t.aud, cpiTexto: 'El resultado de la evaluación de CPI del mes de ' + mesN.toLowerCase() + ' es de ' + (MS.cpi.resultado != null ? Math.round(MS.cpi.resultado) : '—') + '%.' });
   for (const g of DEFAULTS[u].grupos) me[g.id] = (t.grupos[g.id] || []).length ? t.grupos[g.id] : ['—'];
+  me.hayPsico = (t.grupos.salud_psico || []).length > 0;
   return { ej, me };
 }
 function indicadoresMes(u) { const X = U(u), T = X.model.T; return { unidad: u, mes: MS.mes, anio: MS.anio, leves: T.leve, atp: T.incap, mortales: T.mortal, dias: T.dias, hht: T.hh, incidentes: T.inc, insp: X.insp }; }

@@ -56,6 +56,9 @@ function render(buf, data, imgs) {
   const doc = new Docxtemplater(zip, { paragraphLoop: true, linebreaks: true, nullGetter: () => '' });
   doc.render(data);
   const z = doc.getZip();
+  // filas de tabla marcadas para quitar (p. ej. capacitación externa que no vino en el informe de salud)
+  { const f = 'word/document.xml'; const x = z.file(f).asText();
+    if (x.includes('__QUITAR__')) z.file(f, x.replace(/<w:tr[ >](?:(?!<\/w:tr>)[\s\S])*?__QUITAR__[\s\S]*?<\/w:tr>/g, '')); }
   reemplazarImagenes(z, imgs);
   return z.generate({ type: isNode ? 'nodebuffer' : 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', compression: 'DEFLATE' });
 }
