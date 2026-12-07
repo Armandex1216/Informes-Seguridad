@@ -400,7 +400,7 @@ function clasificarObservacion(texto) {
    - Planeadas: varias filas de la misma área el mismo día son una inspección (modo 'areaDia');
      con modo 'area' se cuenta una por área en el mes.
    - Gerenciales: una por área y día, sin las de las personas excluidas (jefe de seguridad).
-   - Observaciones: todas las de las inspecciones que se cuentan; levantada = "Cerrado" en ESTADO PLAN ACCIÓN. */
+   - Observaciones: solo las de las inspecciones planeadas (repetidas en la misma área cuentan una vez); levantada = "Cerrado" en ESTADO PLAN ACCIÓN. */
 function inspeccionesMes(inpRows, igeRows, unidadId, year, month, opts) {
   opts = opts || {}; const modo = opts.modo === 'area' ? 'area' : 'areaDia';
   const excl = (opts.excluir || []).map(key).filter(Boolean);
@@ -416,7 +416,8 @@ function inspeccionesMes(inpRows, igeRows, unidadId, year, month, opts) {
     const obs = lines(g(r, 'PROBLEMA')), est = lines(g(r, 'ESTADO PLAN ACCION'));
     const cerradaInsp = /CERRAD|FECHAD/.test(key(g(r, 'ESTADO')) + ' ' + key(g(r, 'ESTADO IGE')));
     const it = { codigo, fuente, area, fecha, por, sector: clean(g(r, 'SECTOR')), tipo: clean(g(r, 'TIPO DE INSPECCION PLANEADA') || g(r, 'INSPECCION SOBRE')), obs: obs.length, excluida: ex, cerradas: 0 };
-    if (!ex) obs.forEach((o, i) => { const e = est.find(x => x.n === o.n) || est[i]; const cerrada = e ? /CERRAD|FECHAD/.test(key(e.texto)) : cerradaInsp;
+    // las observaciones solo se cuentan de las inspecciones planeadas (las IGE solo suman en inspecciones realizadas)
+    if (!ex && fuente === 'PLANEADA') obs.forEach((o, i) => { const e = est.find(x => x.n === o.n) || est[i]; const cerrada = e ? /CERRAD|FECHAD/.test(key(e.texto)) : cerradaInsp;
       const c = clasificarObservacion(o.texto); if (cerrada) it.cerradas++;
       obsLista.push({ id: codigo + '#' + o.n, codigo, fuente, area, n: o.n, texto: o.texto, cerrada, auto: c.clase, motivo: c.motivo }); });
     lista.push(it);
