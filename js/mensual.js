@@ -329,6 +329,42 @@ function inspecciones(rows, unidadId, year, month) {
   lst.forEach(x => { x.repetida = lst.findIndex(y => key(y.area) === key(x.area)) !== lst.indexOf(x); });
   return { lista: lst, observacionesLista: obsLista, realizadas: areas.length, inspeccionesTotal: lst.length, areas, observaciones: obs, levantadas: lev, enProceso: obs - lev };
 }
+/* ---------- PPT de eventos del mes (reporte flash / investigación) ---------- */
+// ¿el texto de un PPT es de salud e higiene o de un evento?
+function tipoPPT(texto, tablasHigiene) {
+  const k = key(texto);
+  if (tablasHigiene > 0 || /HIGIENE INDUSTRIAL|MONITOREO DE (GASES|AGENTES)|SALUD OCUPACIONAL|EXAMENES MEDICOS|AUSENTISMO/.test(k)) return 'salud';
+  if (/INCIDENTE|ACCIDENTE|REPORTE FLASH|FLASH REPORT|ALERTA DE SEGURIDAD|INVESTIGACION|CUASI ?ACCIDENTE|EVENTO/.test(k)) return 'evento';
+  return null;
+}
+// datos que se pueden leer de un PPT de evento
+function datosPPTEvento(texto) {
+  const k = key(texto); const fechas = [];
+  for (const m of String(texto).matchAll(/(\d{1,2})\s*[\/.-]\s*(\d{1,2})\s*[\/.-]\s*(\d{2,4})/g)) { let y = +m[3]; if (y < 100) y += 2000; fechas.push(y + '-' + String(+m[2]).padStart(2, '0') + '-' + String(+m[1]).padStart(2, '0')); }
+  const mm = k.match(/(\d{1,2}) DE (ENERO|FEBRERO|MARZO|ABRIL|MAYO|JUNIO|JULIO|AGOSTO|SETIEMBRE|SEPTIEMBRE|OCTUBRE|NOVIEMBRE|DICIEMBRE)( DEL?)? (20\d\d)/g) || [];
+  for (const x of mm) { const r = x.match(/(\d{1,2}) DE (\w+)(?: DEL?)? (20\d\d)/); const mi = mesDeTexto(r[2]); if (mi) fechas.push(r[3] + '-' + String(mi).padStart(2, '0') + '-' + String(+r[1]).padStart(2, '0')); }
+  const codigos = (k.match(/\b[A-Z]{2,5}-?\d{3,}[-\d]*\b/g) || []);
+  const d = k.match(/(\d{1,3})\s*DIAS?\s*(PERDIDOS|DE DESCANSO|DE INCAPACIDAD|DE DESCANSO MEDICO)|DESCANSO MEDICO (DE |POR )?(\d{1,3})\s*DIAS?/);
+  const dias = d ? +(d[1] || d[4]) : null;
+  return { fechas: [...new Set(fechas)], codigos, dias };
+}
+// asigna cada PPT al evento que corresponde (código, fecha o empresa)
+function emparejarPPTEventos(eventos, ppts) {
+  const usados = new Set();
+  return eventos.map(e => {
+    let mejor = null, pts = 0;
+    ppts.forEach((p, i) => { const d = p.datos || datosPPTEvento(p.texto); const k = key(p.texto + ' ' + p.name); let s = 0;
+      if (e.codigo && k.includes(key(e.codigo))) s += 10;
+      if (e.codigo && /\d{3,}/.test(e.codigo) && k.includes(e.codigo.match(/\d{3,}[-\d]*$/)[0])) s += 4;
+      if (d.fechas.includes(e.fecha)) s += 5;
+      const dm = e.fecha.slice(8, 10) + '.' + e.fecha.slice(5, 7); if (k.includes(dm) || k.includes(e.fecha.slice(8, 10) + '-' + e.fecha.slice(5, 7))) s += 2;
+      const emp = key(e.empresa || '').split(' ').filter(w => w.length > 3)[0]; if (emp && k.includes(emp)) s += 2;
+      if (s > pts && !usados.has(i)) { pts = s; mejor = i; } });
+    if (mejor != null && pts >= 5) { usados.add(mejor); return mejor; }
+    return null;
+  });
+}
+
 /* ---------- Clasificación automática del peligro (A / M / B) ----------
    Criterio: severidad potencial de la observación.
    A = puede causar muerte o lesión grave (rocas, caídas de altura/borde, energía eléctrica expuesta,
@@ -393,8 +429,13 @@ function inspeccionesMes(inpRows, igeRows, unidadId, year, month, opts) {
     const k = it.fuente + '|' + key(it.area) + (it.fuente === 'PLANEADA' && modo === 'area' ? '' : '|' + it.fecha);
     if (!grupos.has(k)) { grupos.set(k, it); it.cuenta = true; } else { it.cuenta = false; it.agrupadaCon = grupos.get(k).codigo; } }
   const planeadas = lista.filter(x => x.fuente === 'PLANEADA'), ige = lista.filter(x => x.fuente === 'IGE');
-  const obs = obsLista.length, lev = obsLista.filter(x => x.cerrada).length;
-  return { lista, observacionesLista: obsLista, modo,
+  // observaciones repetidas: mismo texto en la misma área (registros duplicados en el Safety HOC) cuentan una vez
+  const normObs = t => key(t).replace(/^(MMAA|SSCC|RRHH|SSOMA)\s+/, '').replace(/[^A-Z0-9 ]/g, ' ').replace(/\b(SE|EVIDENCIA|EVIDENCIO|OBSERVA|OBSERVO|DURANTE|LA|EL|LOS|LAS|DE|DEL|EN|CON|Y|A|UN|UNA|POR|PARA|QUE)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const vistas = new Map();
+  for (const o of obsLista) { const k = key(o.area) + '|' + normObs(o.texto); if (vistas.has(k)) { o.repetida = true; o.repiteA = vistas.get(k); } else vistas.set(k, o.id); }
+  const val = obsLista.filter(o => !o.repetida);
+  const obs = val.length, lev = val.filter(x => x.cerrada).length;
+  return { lista, observacionesLista: obsLista, repetidas: obsLista.length - val.length, modo,
     realizadas: lista.filter(x => x.cuenta).length,
     detalle: { planeadasFilas: planeadas.length, planeadasCuentan: planeadas.filter(x => x.cuenta).length, igeFilas: ige.length, igeExcluidas: ige.filter(x => x.excluida).length, igeCuentan: ige.filter(x => x.cuenta).length },
     observaciones: obs, levantadas: lev, enProceso: obs - lev };
@@ -402,7 +443,7 @@ function inspeccionesMes(inpRows, igeRows, unidadId, year, month, opts) {
 /* conteos por clase a partir de la clasificación de cada observación ({id: 'A'|'M'|'B'}) */
 function conteoClases(obsLista, clases) {
   const r = { A: 0, M: 0, B: 0, levA: 0, levM: 0, levB: 0, procA: 0, procM: 0, procB: 0 };
-  for (const o of obsLista) { const c = (clases && clases[o.id]) || o.auto || 'B'; r[c]++; if (o.cerrada) r['lev' + c]++; else r['proc' + c]++; }
+  for (const o of obsLista) { if (o.repetida) continue; const c = (clases && clases[o.id]) || o.auto || 'B'; r[c]++; if (o.cerrada) r['lev' + c]++; else r['proc' + c]++; }
   return r;
 }
 /* incidentes/accidentes del año hasta el mes, por clase (para cruzar con los acumulados) */
@@ -552,6 +593,6 @@ function construirMes(unidadId, year, month, ent, cfg) {
 }
 
 const api = { RUCS, EXCLUIR_VISITAS, MESES, mesNom, mesCap, diasMes, UNIDADES, TITULAR, CLASES, CPI_AREAS, COLS16, key, clean, num, parseD, deptoDe, clasificar, score, matchEmpresa, esTitular,
-  leerFuerzaLaboral, anexoA, horasHombre, leerAnexosPrevios, eventosMes, eventosAnio, inspecciones, conteoClases, inspeccionesMes, clasificarObservacion, REGLAS_PELIGRO, leerIndicadoresPrevios, acumuladoPrevio, compararPrevios, leerCpiArea, leerCpiFinal, areaCpiIdx, esCpiArea, areaDeNombre, mesDeTexto, hojaMesCpi, CPI_REQ, cpiPonderado, totales28, construirMes, aoaOf, findSheet };
+  leerFuerzaLaboral, anexoA, horasHombre, leerAnexosPrevios, eventosMes, eventosAnio, inspecciones, conteoClases, tipoPPT, datosPPTEvento, emparejarPPTEventos, inspeccionesMes, clasificarObservacion, REGLAS_PELIGRO, leerIndicadoresPrevios, acumuladoPrevio, compararPrevios, leerCpiArea, leerCpiFinal, areaCpiIdx, esCpiArea, areaDeNombre, mesDeTexto, hojaMesCpi, CPI_REQ, cpiPonderado, totales28, construirMes, aoaOf, findSheet };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Mensual = api;
 })(typeof window !== 'undefined' ? window : globalThis);

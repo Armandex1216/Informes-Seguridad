@@ -374,7 +374,14 @@ async function mAddFiles_(list) {
       if (['jpg', 'jpeg', 'png'].includes(ext)) { U().files.fotos.push(await comprimir(f, 1600)); usados.push(n); continue; }
       let buf; try { buf = await leerBytes(f); } catch (e) { bad.push(n + ' (' + e.message + ')'); continue; }
       if (ext === 'docx') { MS.sh.salud = { name: n, data: await leerSalud(buf) }; for (const u of UNI) U(u).textos = null; usados.push(n); continue; }
-      if (ext === 'pptx') { const sl = PPT.leerPPT(buf); MS.sh.ppt = { name: n, slides: sl, higiene: PPT.tablasHigiene(sl) }; usados.push(n); continue; }
+      if (ext === 'pptx') {
+        const sl = PPT.leerPPT(buf); const hig = PPT.tablasHigiene(sl);
+        const texto = sl.map(x => x.texto).join(' ');
+        const tp = M.tipoPPT(texto + ' ' + n, hig.length);
+        if (tp === 'salud') { MS.sh.ppt = { name: n, slides: sl, higiene: hig }; usados.push(n); continue; }
+        if (tp === 'evento') { MS.sh.pptEv = (MS.sh.pptEv || []).filter(x => x.name !== n).concat([{ name: n, texto, datos: M.datosPPTEvento(texto) }]); usados.push(n); continue; }
+        bad.push(n + ' (PPT que no es de salud e higiene ni de un evento)'); continue;
+      }
       const names = XLSX.read(buf, { type: 'array', bookSheets: true }).SheetNames; const K = names.map(key);
       if (K.some(s => s.startsWith('HC EECC'))) {
         const wb = XLSX.read(buf, { type: 'array' }); let u = unidadDe(n);
@@ -437,7 +444,7 @@ function cargadosHTML() {
   const add = (q, n) => n && L.push([q, n]);
   add('Fuerza laboral Pallancata', P.fl && P.fl.name); add('Fuerza laboral Selene', S.fl && S.fl.name);
   sh.cpiAreas.forEach(c => add('CPI ' + (c.ix >= 0 ? M.CPI_AREAS[c.ix][0] : 'sin área'), c.name));
-  (sh.inp ? sh.inp.names : []).forEach(n => add('Inspecciones (INP)', n)); (sh.ige ? sh.ige.names : []).forEach(n => add('Inspecciones gerenciales (IGE)', n)); add('ConsultaEvento', sh.ce && sh.ce.name);
+  (sh.inp ? sh.inp.names : []).forEach(n => add('Inspecciones (INP)', n)); (sh.ige ? sh.ige.names : []).forEach(n => add('Inspecciones gerenciales (IGE)', n)); (sh.pptEv || []).forEach(x => add('PPT de evento', x.name)); add('ConsultaEvento', sh.ce && sh.ce.name);
   add('Salud (Word)', sh.salud && sh.salud.name); add('Salud (PPT)', sh.ppt && sh.ppt.name);
   add('Anexos anteriores Pallancata', P.anexos && P.anexos.name); add('Anexos anteriores Selene', S.anexos && S.anexos.name);
   add('Indicadores anteriores Pallancata', P.indic && P.indic.name); add('Indicadores anteriores Selene', S.indic && S.indic.name);
@@ -449,6 +456,7 @@ function cargadosHTML() {
     (rep.length ? '<div class="okbox" style="margin-top:8px"><b>Reparados automáticamente (' + rep.length + ')</b>Venían incompletos (copia o descarga cortada). Se recuperaron todas las hojas: ' + esc(rep.join(' · ')) + '</div>' : '') +
     (bad.length ? '<div class="warnbox" style="margin-top:8px"><b>No reconocidos (' + bad.length + ')</b><ul>' + bad.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul></div>' : '') + '</div>';
 }
+function eventosDelMes() { if (!MS.sh.ce) return []; let r = []; for (const u of UNI) r = r.concat(M.eventosMes(MS.sh.ce.rows, u, MS.anio, MS.mes).filter(e => e.clase !== 'NO').map(e => Object.assign({ unidad: u }, e))); return r; }
 function renderSlotsM() {
   const P = U('PALLANCATA').files, S = U('SELENE').files, sh = MS.sh;
   const okIx = new Set(sh.cpiAreas.filter(c => c.ix >= 0).map(c => c.ix)); const nA = M.CPI_REQ.filter(i => okIx.has(i)).length;
@@ -460,6 +468,8 @@ function renderSlotsM() {
     g('📁 CPI · CPIs del mes <span class="tag ' + (nA >= 10 ? 'tag-ok' : 'tag-warn') + '">' + nA + ' de 10</span>' + (sh.cpiAreas.length ? ' <button class="linkbtn" data-unset="sh:cpiAreas">quitar todos</button>' : ''), [cpiGrid()], 'full') +
     g('📁 INDICADORES · Safety HOC', [slot('INP', 'Inspecciones (INPListaExcel)', sh.inp ? esc(sh.inp.names.join(', ')) + ' · ' + nf(sh.inp.rows.length) + ' inspecciones' : 'Exportación de inspecciones de Safety HOC', !!sh.inp, 'sh:inp', true),
       slot('IGE', 'Inspecciones gerenciales (IGEListaExcel)', sh.ige ? esc(sh.ige.names.join(', ')) + ' · ' + nf(sh.ige.rows.length) + ' registros' : 'Exportación de IGE de Safety HOC del mes', !!sh.ige, 'sh:ige', true),
+      (() => { const ev = eventosDelMes(), pp = sh.pptEv || []; const req = ev.length > 0;
+        return slot('EV', 'PPT de los eventos del mes', pp.length ? pp.length + ' PPT: ' + esc(pp.map(x => x.name).join(', ')) + (req ? ' · ' + ev.length + ' evento(s) en el mes' : '') : (sh.ce ? (req ? ev.length + ' evento(s) en ' + M.mesCap(MS.mes) + ': sube un PPT por cada uno (reporte flash / investigación)' : 'No hay eventos en el mes: no hace falta') : 'Un PPT por cada incidente o accidente del mes'), !req || pp.length >= ev.length, pp.length ? 'sh:pptEv' : '', req); })(),
       slot('CE', 'ConsultaEvento del año', sh.ce ? esc(sh.ce.name) + ' · ' + nf(sh.ce.rows.length) + ' registros' : 'Todo el año: accidentes e incidentes del mes y control de acumulados', !!sh.ce, 'sh:ce', true)]) +
     g('📁 Informe de salud e higiene', [
       slot('W', 'Informe de salud (Word)', sh.salud ? esc(sh.salud.name) : 'Resumen, exámenes, capacitación, ausentismo y conclusiones', !!sh.salud, 'sh:salud', true),
@@ -469,7 +479,8 @@ function renderSlotsM() {
       slot('IND', 'Indicadores del mes anterior', [P.indic && 'Pallancata', S.indic && 'Selene'].filter(Boolean).join(' · ') || 'Si no, Supabase o la plantilla', !!(P.indic || S.indic)),
       slot('COF', 'CPI consolidado anterior', sh.cpiFinal ? esc(sh.cpiFinal.name) : 'Trae el historial de CPI del año', !!sh.cpiFinal, 'sh:cpiFinal')]);
   $('#mSlots').insertAdjacentHTML('beforeend', cargadosHTML());
-  const falta = []; if (!P.fl) falta.push('fuerza laboral de Pallancata'); if (!S.fl) falta.push('fuerza laboral de Selene'); if (nA < 10) falta.push((10 - nA) + ' CPI de área'); if (!sh.inp) falta.push('INPListaExcel'); if (!sh.ige) falta.push('IGEListaExcel'); if (!sh.ce) falta.push('ConsultaEvento del año'); if (!sh.salud) falta.push('informe de salud (Word)'); if (!sh.ppt) falta.push('PPT de salud e higiene');
+  const falta = []; if (!P.fl) falta.push('fuerza laboral de Pallancata'); if (!S.fl) falta.push('fuerza laboral de Selene'); if (nA < 10) falta.push((10 - nA) + ' CPI de área'); if (!sh.inp) falta.push('INPListaExcel'); if (!sh.ige) falta.push('IGEListaExcel');
+  { const ev = eventosDelMes(), pp = (sh.pptEv || []).length; if (ev.length > pp) falta.push('PPT de eventos (' + pp + ' de ' + ev.length + ')'); } if (!sh.ce) falta.push('ConsultaEvento del año'); if (!sh.salud) falta.push('informe de salud (Word)'); if (!sh.ppt) falta.push('PPT de salud e higiene');
   $('#mGo1').disabled = falta.length > 0;
   $('#mGoIgual').classList.toggle('hide', !falta.length || !(P.fl || S.fl));
   if (nA < 10) falta.splice(falta.findIndex(x => /CPI de área/.test(x)), 1, 'CPI de ' + M.CPI_REQ.filter(i => !okIx.has(i)).map(i => M.CPI_AREAS[i][0]).join(', '));
@@ -559,6 +570,9 @@ async function calcUnidad(u) {
     const g = X.guardado && X.guardado.eventos;
     if (g) { if (!MS.sh.ce) X.eventos = g; else for (const e of X.eventos) { const o = g.find(x => x.codigo === e.codigo); if (o) Object.assign(e, { clase: o.clase, empresa: o.empresa, tipoTabla: o.tipoTabla, dias: o.dias }); } }
   }
+  { const pp = MS.sh.pptEv || []; const ix = M.emparejarPPTEventos(X.eventos, pp);
+    X.eventos.forEach((e, i) => { const p = ix[i] != null ? pp[ix[i]] : null; e.ppt = p ? p.name : null;
+      if (p && p.datos.dias && e.clase === 'ATP' && !(+e.dias > 0)) { e.dias = p.datos.dias; e.diasDePPT = true; } }); }
   X.model = M.construirMes(u, MS.anio, MS.mes, { fl: X.fl, previo, eventos: X.eventos }, cfgMensual(u));
   const hayInsp = !!(MS.sh.inp || MS.sh.ige);
   const ins = hayInsp ? M.inspeccionesMes(MS.sh.inp ? MS.sh.inp.rows : [], MS.sh.ige ? MS.sh.ige.rows : [], u, MS.anio, MS.mes, { modo: cfg.mensual.inspModo, excluir: cfg.mensual.excluirIGE })
@@ -641,6 +655,8 @@ function renderRevision() {
   if (MS.cpi && MS.cpi.resultado == null) w.push('No hay CPI de áreas para este mes: carga los CPI o escribe el resultado a mano.');
   if (!MS.sh.ce) w.push('Falta el ConsultaEvento del año: los accidentes e incidentes del mes no se cargaron.');
   if (!MS.sh.inp) w.push('Sin INPListaExcel: las inspecciones planeadas quedan en cero (puedes escribirlas a mano).');
+  { const sinPPT = X.eventos.filter(e => e.clase !== 'NO' && !e.ppt); if (sinPPT.length) w.push(sinPPT.length + ' evento(s) sin su PPT: ' + sinPPT.map(e => (e.codigo || 'manual') + ' (' + e.fecha.split('-').reverse().join('/') + ')').join(', ') + '. Sube el reporte flash o la investigación de cada uno.'); }
+  { const sug = X.inspObs.filter(o => !o.repetida && !X.clases[o.id]).length; if (sug) w.push(sug + ' observación(es) de inspección con la clase sugerida por el sistema: confírmala o cámbiala con la del Excel de cada inspección del Safety HOC (paso 2, Inspecciones).'); }
   if (!MS.sh.ige) w.push('Sin IGEListaExcel: no se suman las inspecciones gerenciales de los líderes de área.');
   if (MS.sh.inp && X.inspDet && !X.inspDet.planeadasFilas) w.push(M.UNIDADES[MS.unidad].nombre + ' no tiene inspecciones planeadas en el INP de ' + M.mesCap(MS.mes) + '. Si se hicieron en formato físico, escribe a mano las inspecciones y observaciones.');
   const otroMes = MS.sh.cpiAreas.filter(c => c.mesN && c.mesN !== MS.mes);
@@ -681,7 +697,7 @@ function renderEventos() {
   const el = $('#mEv');
   if (!X.eventos.length) { el.innerHTML = '<p class="small muted" style="margin:0">' + (MS.sh.ce ? 'Sin accidentes ni incidentes en Safety HOC para ' + M.mesCap(MS.mes) + '.' : 'Sin ConsultaEvento cargado.') + ' Si hubo alguno, agrégalo.</p>'; return; }
   el.innerHTML = '<div class="tscroll"><table class="tbl tsm"><thead><tr><th>Fecha</th><th>Código / descripción</th><th>Clase</th><th>Empresa</th><th>Tipo (tabla)</th><th class="n">Días perdidos</th><th></th></tr></thead><tbody>' +
-    X.eventos.map((e, i) => '<tr><td><input type="date" class="selc" data-ev="' + i + '" data-k="fecha" value="' + esc(e.fecha) + '"></td><td><b>' + esc(e.codigo || 'Manual') + '</b><br><small>' + esc((e.descripcion || '').slice(0, 140)) + '</small>' + (e.nota ? '<br><small style="color:var(--bad)">' + esc(e.nota) + '</small>' : '') + '</td>' +
+    X.eventos.map((e, i) => '<tr><td><input type="date" class="selc" data-ev="' + i + '" data-k="fecha" value="' + esc(e.fecha) + '"></td><td><b>' + esc(e.codigo || 'Manual') + '</b><br><small>' + esc((e.descripcion || '').slice(0, 140)) + '</small>' + (e.clase === 'NO' ? '' : e.ppt ? '<br><small class="tag tag-ok" title="' + esc(e.ppt) + '">PPT: ' + esc(e.ppt.slice(0, 40)) + '</small>' + (e.diasDePPT ? ' <small class="muted">días tomados del PPT</small>' : '') : '<br><small class="tag tag-warn">falta su PPT</small>') + (e.nota ? '<br><small style="color:var(--bad)">' + esc(e.nota) + '</small>' : '') + '</td>' +
       '<td><select class="selc" data-ev="' + i + '" data-k="clase">' + CLS.map(([k, v]) => '<option value="' + k + '"' + (e.clase === k ? ' selected' : '') + '>' + esc(v) + '</option>').join('') + '</select></td>' +
       '<td><select class="selc" data-ev="' + i + '" data-k="empresa">' + (emps.some(x => key(x) === key(e.empresa)) || M.matchEmpresa(e.empresa, emps) >= 0 ? '' : '<option selected>' + esc(e.empresa) + '</option>') + emps.map(x => '<option' + ((key(x) === key(e.empresa) || (e.empresa !== 'CIA' && emps[M.matchEmpresa(e.empresa, emps)] === x)) ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></td>' +
       '<td><select class="selc" data-ev="' + i + '" data-k="tipoTabla"><option value="">—</option>' + Array.from({ length: 22 }, (_, k) => '<option' + (+e.tipoTabla === k + 1 ? ' selected' : '') + '>' + (k + 1) + '</option>').join('') + '</select></td>' +
@@ -697,25 +713,27 @@ function renderA30() {
 }
 function renderInsp() {
   const X = U(), i = X.insp, d = X.inspDet; const f = (k, l) => '<div><label class="small" for="in_' + k + '">' + l + '</label><input type="number" min="0" class="inp sm" id="in_' + k + '" data-in="' + k + '" value="' + (i[k] || 0) + '"></div>';
-  $('#mInsInfo').textContent = d ? d.planeadasCuentan + ' planeadas (' + d.planeadasFilas + ' registros, ' + (cfg.mensual.inspModo === 'area' ? 'una por área' : 'misma área y día = 1') + ') + ' + d.igeCuentan + ' gerenciales (' + d.igeFilas + ' registros' + (d.igeExcluidas ? ', ' + d.igeExcluidas + ' del jefe de seguridad no cuentan' : '') + ') · ' + X.inspObs.length + ' observaciones' : 'sin INPListaExcel ni IGEListaExcel';
+  $('#mInsInfo').textContent = d ? d.planeadasCuentan + ' planeadas (' + d.planeadasFilas + ' registros, ' + (cfg.mensual.inspModo === 'area' ? 'una por área' : 'misma área y día = 1') + ') + ' + d.igeCuentan + ' gerenciales (' + d.igeFilas + ' registros' + (d.igeExcluidas ? ', ' + d.igeExcluidas + ' del jefe de seguridad no cuentan' : '') + ') · ' + X.inspObs.filter(o => !o.repetida).length + ' observaciones' + (X.inspObs.some(o => o.repetida) ? ' (' + X.inspObs.filter(o => o.repetida).length + ' repetidas no cuentan)' : '') : 'sin INPListaExcel ni IGEListaExcel';
   const lst = X.inspLista || [];
   const tablaInsp = lst.length ? '<details style="margin-top:10px"><summary class="small" style="cursor:pointer">Ver las ' + lst.length + ' inspecciones del Safety HOC y cuáles se cuentan</summary><div class="tscroll" style="max-height:260px"><table class="tbl tsm"><thead><tr><th>Fecha</th><th>Tipo</th><th>Área</th><th>Inspector</th><th class="n">Obs.</th><th>¿Cuenta?</th></tr></thead><tbody>' +
     lst.slice().sort((a, b) => (M.parseD(a.fecha) || 0) - (M.parseD(b.fecha) || 0)).map(x => '<tr><td>' + esc(x.fecha) + '</td><td>' + (x.fuente === 'IGE' ? 'Gerencial' : 'Planeada') + '</td><td>' + esc(x.area) + (x.sector ? '<br><small>' + esc(x.sector) + '</small>' : '') + '</td><td><small>' + esc(x.por.split('\n')[0]) + '</small></td><td class="n">' + x.obs + '</td><td>' +
       (x.excluida ? '<span class="tag tag-warn">no (jefe de seguridad)</span>' : x.cuenta ? '<span class="tag tag-ok">sí</span>' : '<span class="tag">junto con la anterior</span>') + '</td></tr>').join('') + '</tbody></table></div></details>' : '';
-  const nAuto = X.inspObs.filter(o => !X.clases[o.id]).length;
-  const tabla = X.inspObs.length ? '<span class="lbl" style="margin-top:12px">Clase de cada observación <small class="muted" style="text-transform:none;letter-spacing:0">automática según el peligro · ' + nAuto + ' de ' + X.inspObs.length + ' en automático · puedes cambiar cualquiera</small></span>' +
-    '<div class="row" style="gap:6px;margin-bottom:6px;flex-wrap:wrap"><button class="btn btn-line mini" data-todas="AUTO">Volver todas a automático</button><span class="small muted">A: puede causar muerte o lesión grave · M: lesión con tiempo perdido · B: orden, señalización, documentos</span></div>' +
+  const validas = X.inspObs.filter(o => !o.repetida); const nAuto = validas.filter(o => !X.clases[o.id]).length; const nRep = X.inspObs.length - validas.length;
+  const tabla = X.inspObs.length ? '<span class="lbl" style="margin-top:12px">Clase de cada observación <small class="muted" style="text-transform:none;letter-spacing:0">la clase real está en el Excel de cada inspección del Safety HOC · ' + (nAuto ? nAuto + ' de ' + validas.length + ' con clase sugerida sin confirmar' : 'todas confirmadas') + (nRep ? ' · ' + nRep + ' repetida(s) no cuentan' : '') + '</small></span>' +
+    '<div class="row" style="gap:6px;margin-bottom:6px;flex-wrap:wrap"><button class="btn btn-line mini" data-todas="CONF">Confirmar las sugeridas</button><button class="btn btn-line mini" data-todas="AUTO">Volver a las sugeridas</button><span class="small muted">A: puede causar muerte o lesión grave · M: lesión con tiempo perdido · B: orden, señalización, documentos</span></div>' +
     '<div class="tscroll" style="max-height:380px"><table class="tbl tsm"><thead><tr><th>Inspección</th><th>Observación</th><th>Estado</th><th>Clase</th></tr></thead><tbody>' +
-    X.inspObs.map(o => { const man = X.clases[o.id]; const c = man || o.auto; return '<tr><td><b>' + esc(o.codigo.replace(/^.*-(\d+)$/, '$1')) + '</b> <small>' + (o.fuente === 'IGE' ? 'IGE' : 'INP') + '</small><br><small>' + esc(o.area) + '</small></td><td><small>' + o.n + '. ' + esc(o.texto.slice(0, 170)) + '</small><br><small class="muted">' + (man && man !== o.auto ? 'cambiada a mano · automático: ' + o.auto + ' (' + esc(o.motivo) + ')' : esc(o.motivo)) + '</small></td><td>' + (o.cerrada ? '<span class="tag tag-ok">levantada</span>' : '<span class="tag tag-warn">en proceso</span>') + '</td><td><div class="segs">' +
+    X.inspObs.map(o => { if (o.repetida) return '<tr style="opacity:.55"><td><b>' + esc(o.codigo.replace(/^.*-(\d+)$/, '$1')) + '</b><br><small>' + esc(o.area) + '</small></td><td><small>' + o.n + '. ' + esc(o.texto.slice(0, 170)) + '</small></td><td colspan="2"><span class="tag">repetida · no cuenta</span></td></tr>';
+      const man = X.clases[o.id]; const c = man || o.auto; return '<tr' + (man ? '' : ' class="sugerida"') + '><td><b>' + esc(o.codigo.replace(/^.*-(\d+)$/, '$1')) + '</b> <small>' + (o.fuente === 'IGE' ? 'IGE' : 'INP') + '</small><br><small>' + esc(o.area) + '</small></td><td><small>' + o.n + '. ' + esc(o.texto.slice(0, 170)) + '</small><br><small class="muted">' + (man ? (man !== o.auto ? 'elegida a mano · el sistema sugería ' + o.auto : '✓ confirmada') : 'sugerida: ' + esc(o.motivo)) + '</small></td><td>' + (o.cerrada ? '<span class="tag tag-ok">levantada</span>' : '<span class="tag tag-warn">en proceso</span>') + '</td><td><div class="segs">' +
       ['A', 'M', 'B'].map(k => '<button data-cl="' + esc(o.id) + '" data-v="' + k + '" class="' + (c === k ? 'on' : '') + '">' + k + '</button>').join('') + '</div></td></tr>'; }).join('') + '</tbody></table></div>' : '';
   soltarFoco($('#mIns')); $('#mIns').innerHTML = '<div class="g3">' + f('realizadas', 'Inspecciones realizadas') + f('observaciones', 'N° de observaciones') + '<div></div>' + f('A', 'Clase A') + f('M', 'Clase M') + f('B', 'Clase B') + f('levA', 'A levantadas') + f('levM', 'M levantadas') + f('levB', 'B levantadas') + f('procA', 'A en proceso') + f('procM', 'M en proceso') + f('procB', 'B en proceso') + '</div>' + tablaInsp + tabla;
 }
 $('#mIns').addEventListener('click', e => {
   const X = U(); const b = e.target.closest('[data-cl],[data-todas]'); if (!b) return;
   if (b.dataset.todas === 'AUTO') X.inspObs.forEach(o => { delete X.clases[o.id]; });
+  else if (b.dataset.todas === 'CONF') X.inspObs.forEach(o => { if (!o.repetida && !X.clases[o.id]) X.clases[o.id] = o.auto; });
   else if (b.dataset.todas) X.inspObs.forEach(o => X.clases[o.id] = b.dataset.todas);
-  else { const o = X.inspObs.find(x => x.id === b.dataset.cl); if (o && b.dataset.v === o.auto) delete X.clases[b.dataset.cl]; else X.clases[b.dataset.cl] = b.dataset.v; }
-  Object.assign(X.insp, M.conteoClases(X.inspObs, X.clases)); renderInsp();
+  else X.clases[b.dataset.cl] = b.dataset.v;
+  Object.assign(X.insp, M.conteoClases(X.inspObs, X.clases)); const sc = window.scrollY; renderRevision(); window.scrollTo(0, sc);
 });
 $('#mIns').addEventListener('input', e => { const k = e.target.dataset.in; if (!k) return; U().insp[k] = +e.target.value || 0; });
 function renderCPI() {
