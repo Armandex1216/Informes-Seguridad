@@ -150,7 +150,7 @@ function escribirIndicadores(buf, ind) {
   const wb = new XP.Workbook(buf); const S = wb.sheet(wb.sheetList[0].name);
   const mes = ind.mes, anio = ind.anio;
   const b1 = S.get('B1'); const yPrev = typeof b1 === 'string' && /20\d\d/.test(b1) ? +b1.match(/20\d\d/)[0] : anio;
-  S.set('B1', M.UNIDADES[ind.unidad].nombre.toUpperCase() + ' - ' + anio);
+  S.set('B1', typeof b1 === 'string' && /20\d\d/.test(b1) ? b1.replace(/20\d\d/, anio) : M.UNIDADES[ind.unidad].nombre.toUpperCase() + ' - ' + anio);
   const nuevoAnio = yPrev !== anio;
   const colMes = m => C(2 + m);           // C..N (enero..diciembre)
   if (nuevoAnio) for (let m = 1; m <= 12; m++) for (const r of [4, 5, 6, 7, 8]) S.set(colMes(m) + r, null);
@@ -164,17 +164,19 @@ function escribirIndicadores(buf, ind) {
     put(45, i.levA); put(46, i.procA); put(48, i.levM); put(49, i.procM); put(51, i.levB); put(52, i.procB);
   };
   for (const [m, x] of Object.entries(ind.historial || {})) if (+m < mes) putMes(+m, x);
-  for (let m = mes + 1; m <= 12; m++) { for (const r of [4, 5, 6, 7, 8]) S.set(colMes(m) + r, null); S.set('C' + (13 + m), null); for (const r of [37, 39, 41, 42, 43, 45, 46, 48, 49, 51, 52]) S.set(cI(m) + r, null); }
+  for (let m = mes + 1; m <= 12; m++) { for (const r of [4, 5, 6, 7]) S.set(colMes(m) + r, 0); S.set(colMes(m) + 8, null); S.set('C' + (13 + m), null); for (const r of [37, 39, 41, 42, 43, 45, 46, 48, 49, 51, 52]) S.set(cI(m) + r, null); }
   putMes(mes, ind);
   S.set('B13', anio);
   // bloque de clasificación de observaciones (mes en curso)
   const i = ind.insp || {};
   S.set('B28', MESES[mes - 1]);
   S.set('C30', i.A || 0); S.set('C31', i.M || 0); S.set('C32', i.B || 0);
-  const pct = (l, t) => t ? +(l / t).toFixed(4) : 0;
-  S.set('D30', i.A ? pct(i.levA, i.A) : 1); S.setFormula('E30', '1-D30');
-  S.set('D31', i.M ? pct(i.levM, i.M) : 1); S.setFormula('E31', '1-D31');
-  S.set('D32', i.B ? pct(i.levB, i.B) : 1); S.setFormula('E32', '1-D32');
+  [['30', i.A, i.levA], ['31', i.M, i.levM], ['32', i.B, i.levB]].forEach(([r, t, l]) => {
+    if (t) { S.set('D' + r, (l || 0) / t); S.setFormula('E' + r, '1-D' + r); return; }
+    const d = S.get('D' + r);
+    if (typeof d === 'string' && /N\.?\s*A/i.test(d)) { S.set('E' + r, 'N.A.'); return; }   // el formato usa N.A cuando no hay observaciones
+    S.set('D' + r, 1); S.setFormula('E' + r, '1-D' + r);
+  });
   return wb.generate();
 }
 
@@ -192,7 +194,7 @@ function escribirCPI(buf, cpi) {
     const orden = ['MANTENIMIENTO', 'MEDIO AMBIENTE', 'GESTIÓN HUMANA', 'LOGISTICA', 'PLAN/INFRA', 'PROYECTOS', 'SEG. CIVIL', 'SALUD E HIGIENE', 'GESTIÓN SOCIAL', 'GEOLOGÍA BF', 'TECNOLOGÍA'];
     orden.forEach((nm, j) => {
       const idx = M.CPI_AREAS.findIndex(a => a[0] === nm); const v = cpi.areas[idx];
-      for (let q = 0; q < 4; q++) S.set(C(7 + j) + (28 + q), v ? +(+v[q] || 0).toFixed(4) : 0);
+      for (let q = 0; q < 4; q++) S.set(C(7 + j) + (28 + q), v ? (+v[q] || 0) : 0);
       S.set(C(7 + j) + 35, v ? 'OK' : '');
     });
     // población (filas 39..49 en el orden del formato)
@@ -207,8 +209,8 @@ function escribirCPI(buf, cpi) {
     for (let m = 1; m <= 12; m++) {
       const r = 4 + m;
       if (y !== anio && m !== mes) S.set('C' + r, null);
-      if (cpi.meses && cpi.meses[m - 1] != null && m < mes) S.set('C' + r, +(+cpi.meses[m - 1]).toFixed(4));
-      if (m === mes) S.set('C' + r, +cpi.resultado.toFixed(4));
+      if (cpi.meses && cpi.meses[m - 1] != null && m < mes) S.set('C' + r, +cpi.meses[m - 1]);
+      if (m === mes) S.set('C' + r, +cpi.resultado);
       if (m > mes) S.set('C' + r, null);
     }
   }

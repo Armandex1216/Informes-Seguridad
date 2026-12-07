@@ -56,7 +56,7 @@ $('#fLogin').onsubmit = async e => {
 
 /* ================= Configuración ================= */
 const LS = 'inf-seg-cfg-v2';
-const DEF_MENSUAL = { rucs: {}, empresaMap: {}, excluirVisitas: M.EXCLUIR_VISITAS.slice(), firmante: 'Carlos Bustamante Navarrete', cargo: 'Jefe de Seguridad Industrial', poblacion: [20, 30, 45, 10, 70, 330, 24, 5, 14, 0, 2] };
+const DEF_MENSUAL = { rucs: {}, empresaMap: {}, excluirVisitas: M.EXCLUIR_VISITAS.slice(), firmantes: { PALLANCATA: { nombre: 'Carlos Bustamante Navarrete', cargo: 'Jefe de Seguridad Industrial' }, SELENE: { nombre: 'José Arango', cargo: 'Jefe de Seguridad Industrial' } }, poblacion: [20, 30, 45, 10, 70, 330, 24, 5, 14, 0, 2] };
 function cfgDefault() { const d = JSON.parse(JSON.stringify(E.DEFAULT_CONFIG)); d.plazos = { ALTO: 1, MEDIO: 3, BAJO: 7 }; d.cortos = Object.assign({}, SM.CORTOS); d.mensual = JSON.parse(JSON.stringify(DEF_MENSUAL)); return d; }
 let cfg; try { cfg = JSON.parse(localStorage.getItem(LS)) || null; } catch (e) { cfg = null; }
 if (!cfg || cfg.version !== E.DEFAULT_CONFIG.version) cfg = cfgDefault();
@@ -149,7 +149,7 @@ function dataBytes(u) { const b = atob(u.split(',')[1]); const a = new Uint8Arra
 function editor(el, rows, fields, opts) {
   opts = opts || {};
   const draw = () => {
-    el.innerHTML = '<div class="ed">' + rows.map((r, i) => '<div class="erow"><div class="eh"><b>' + esc((opts.titulo || 'Fila') + ' ' + (i + 1)) + '</b><button class="xbtn" data-rm="' + i + '" aria-label="Quitar fila">✕ Quitar</button></div><div class="efl">' +
+    soltarFoco(el); el.innerHTML = '<div class="ed">' + rows.map((r, i) => '<div class="erow"><div class="eh"><b>' + esc((opts.titulo || 'Fila') + ' ' + (i + 1)) + '</b><button class="xbtn" data-rm="' + i + '" aria-label="Quitar fila">✕ Quitar</button></div><div class="efl">' +
       fields.map(f => { const id = 'e' + Math.random().toString(36).slice(2, 8); const v = r[f.k] == null ? '' : r[f.k];
         let inp;
         if (f.t === 'textarea') inp = '<textarea id="' + id + '" data-i="' + i + '" data-k="' + f.k + '">' + esc(v) + '</textarea>';
@@ -574,12 +574,13 @@ function prepararCPI() {
 }
 function recalcCPI() { const c = MS.cpi; if (!c.pobArchivo) c.poblacion = cfg.mensual.poblacion.slice(); c.calc = c.areas.some(a => a) ? M.cpiPonderado(c.areas.map(a => a ? a.reduce((s, x) => s + (+x || 0), 0) : null), c.poblacion) : null; c.resultado = c.manual != null ? c.manual : c.calc; }
 
+function firma(u) { const f = cfg.mensual.firmantes = cfg.mensual.firmantes || JSON.parse(JSON.stringify(DEF_MENSUAL.firmantes)); if (!f[u]) f[u] = JSON.parse(JSON.stringify(DEF_MENSUAL.firmantes[u])); return f[u]; }
 function textosIniciales(u) {
   const D = JSON.parse(JSON.stringify(DEFAULTS[u])); const X = U(u);
   const prev = X.hist[MS.mes - 1] && X.hist[MS.mes - 1].textos; const g = X.guardado && X.guardado.textos; const base = g || prev;
-  const t = { grupos: {}, lecc: D.lecc, aud: D.aud, valores: D.valores, firmante: cfg.mensual.firmante, cargo: cfg.mensual.cargo, dap: 0, dapA: 0, eo: 0, eoA: 0 };
+  const t = { grupos: {}, lecc: D.lecc, aud: D.aud, valores: D.valores, firmante: firma(u).nombre, cargo: firma(u).cargo, dap: 0, dapA: 0, eo: 0, eoA: 0 };
   for (const gr of D.grupos) t.grupos[gr.id] = gr.items.slice();
-  if (base) { Object.assign(t.valores, base.valores || {}); if (base.lecc) t.lecc = base.lecc; if (base.aud) t.aud = base.aud; for (const k in (base.grupos || {})) t.grupos[k] = base.grupos[k]; ['firmante', 'cargo', 'dap', 'dapA', 'eo', 'eoA'].forEach(k => { if (base[k] != null) t[k] = base[k]; }); }
+  if (base) { Object.assign(t.valores, base.valores || {}); if (base.lecc) t.lecc = base.lecc; if (base.aud) t.aud = base.aud; for (const k in (base.grupos || {})) t.grupos[k] = base.grupos[k]; ['dap', 'dapA', 'eo', 'eoA'].forEach(k => { if (base[k] != null) t[k] = base[k]; }); }
   if (!g && prev) { t.dapA = prev.dapA || 0; t.eoA = prev.eoA || 0; t.dap = 0; t.eo = 0; }
   const s = MS.sh.salud && MS.sh.salud.data;
   if (s && D.grupos.some(x => x.id === 'salud_resumen')) {
@@ -600,6 +601,9 @@ function syncA30(u) {
 
 /* ---- revisión (por unidad) ---- */
 const CLS = Object.entries(M.CLASES);
+// antes de redibujar una tabla editable: si el cursor está en uno de sus campos, se suelta primero
+// (así el "change" pendiente de ese campo se procesa antes y no choca con el redibujo)
+function soltarFoco(el) { const a = document.activeElement; if (a && el && a !== document.body && el.contains(a)) a.blur(); }
 function renderRevision() {
   const X = U(), m = X.model; if (!m) return; const T = m.T;
   const info = m.warn.filter(x => /sin sexo/.test(x)).map(x => x.replace(' Revísalos en la tabla de personal sin sexo.', ''));
@@ -627,12 +631,12 @@ function renderRevision() {
   renderEventos(); renderA30();
   const tot = Array(16).fill(0); m.anexoA.forEach(r => r.v.forEach((x, i) => tot[i] += x));
   const hd = ['Empresa', 'RUC'].concat(['L', 'R', 'N', 'X'].map(x => 'Obr H ' + x), ['L', 'R', 'N', 'X'].map(x => 'Obr M ' + x), ['L', 'R', 'N', 'X'].map(x => 'Emp H ' + x), ['L', 'R', 'N', 'X'].map(x => 'Emp M ' + x), ['Total']);
-  $('#mA').innerHTML = '<thead><tr>' + hd.map((h, i) => '<th' + (i > 1 ? ' class="n"' : '') + '>' + h + '</th>').join('') + '</tr></thead><tbody>' +
+  soltarFoco($('#mA')); $('#mA').innerHTML = '<thead><tr>' + hd.map((h, i) => '<th' + (i > 1 ? ' class="n"' : '') + '>' + h + '</th>').join('') + '</tr></thead><tbody>' +
     m.anexoA.map(r => '<tr><td>' + esc(r.nombre) + '</td><td' + (r.ruc ? '' : ' style="color:var(--bad)"') + '>' + esc(r.ruc || 'falta RUC') + '</td>' + r.v.map(x => '<td class="n">' + (x || '') + '</td>').join('') + '<td class="n"><b>' + r.v.reduce((s, x) => s + x, 0) + '</b></td></tr>').join('') +
     '<tr class="tot"><td>TOTALES</td><td></td>' + tot.map(x => '<td class="n">' + x + '</td>').join('') + '<td class="n">' + tot.reduce((s, x) => s + x, 0) + '</td></tr></tbody>';
   $('#mAinfo').textContent = 'L local · R regional (' + (MS.unidad === 'SELENE' ? 'Apurímac' : 'Ayacucho') + ') · N nacional · X extranjero';
   const opts = m.filas.map(f => f.nombre);
-  $('#mHH').innerHTML = '<thead><tr><th>Empresa (cuadro acumulado)</th><th>Viene de</th><th class="n">Emp.</th><th class="n">Obr.</th><th class="n">Eventual / visita</th><th class="n">Días</th><th class="n">HH mes</th><th class="n">HH acum.</th></tr></thead><tbody>' +
+  soltarFoco($('#mHH')); $('#mHH').innerHTML = '<thead><tr><th>Empresa (cuadro acumulado)</th><th>Viene de</th><th class="n">Emp.</th><th class="n">Obr.</th><th class="n">Eventual / visita</th><th class="n">Días</th><th class="n">HH mes</th><th class="n">HH acum.</th></tr></thead><tbody>' +
     m.filas.filter(f => f.hh || f.emp || f.obr || f.nuevo).map(f => '<tr class="' + (f.nuevo ? 'new' : '') + '"><td>' + esc(f.nombre) + (f.nuevo ? ' <span class="tag tag-gold">nueva</span>' : '') + '</td><td><small>' + esc((f.fuentes || []).join(' · ')) + '</small>' +
       ((f.fuentes || []).filter(x => x !== 'Personal de compañía').length ? ' <select class="selc" data-remap="' + esc(f.fuentes.filter(x => x !== 'Personal de compañía')[0]) + '" aria-label="Reasignar"><option value="">↔ reasignar…</option>' + opts.filter(o => o !== f.nombre).map(o => '<option>' + esc(o) + '</option>').join('') + '</select>' : '') + '</td>' +
       '<td class="n">' + f.empFL + '</td><td class="n">' + f.obr + '</td><td class="n">' + f.ev + '</td><td class="n">' + f.evDias + '</td><td class="n"><b>' + nf(f.hh) + '</b></td><td class="n">' + nf(f.hhA) + '</td></tr>').join('') +
@@ -642,12 +646,13 @@ function renderRevision() {
   $('#mExcl').textContent = ex.length ? 'No suman horas hombre (fiscalizaciones): ' + [...new Set(ex.map(x => x.empresa))].join(', ') + ' · ' + ex.length + ' persona(s). Se cambia en Configuración.' : '';
   const ss = (X.fl && X.fl.sinSexo) || [];
   $('#mSexC').classList.toggle('hide', !ss.length);
-  $('#mSex').innerHTML = '<thead><tr><th>Trabajador</th><th>Empresa</th><th>Sexo</th></tr></thead><tbody>' + ss.map(p => { const v = X.sexoFix[p.dni] || p.sexo; return '<tr><td>' + esc(p.nombre) + '</td><td>' + esc(p.empresa) + '</td><td><select class="selc" data-sx="' + esc(p.dni) + '"><option value="M"' + (v === 'M' ? ' selected' : '') + '>Hombre</option><option value="F"' + (v === 'F' ? ' selected' : '') + '>Mujer</option></select></td></tr>'; }).join('') + '</tbody>';
+  soltarFoco($('#mSex')); $('#mSex').innerHTML = '<thead><tr><th>Trabajador</th><th>Empresa</th><th>Sexo</th></tr></thead><tbody>' + ss.map(p => { const v = X.sexoFix[p.dni] || p.sexo; return '<tr><td>' + esc(p.nombre) + '</td><td>' + esc(p.empresa) + '</td><td><select class="selc" data-sx="' + esc(p.dni) + '"><option value="M"' + (v === 'M' ? ' selected' : '') + '>Hombre</option><option value="F"' + (v === 'F' ? ' selected' : '') + '>Mujer</option></select></td></tr>'; }).join('') + '</tbody>';
   renderInsp(); renderCPI();
 }
 $('#mHH').addEventListener('change', e => { const s = e.target.dataset.remap; if (s == null || !e.target.value) return; cfg.mensual.empresaMap[key(s)] = e.target.value; guardar('mensual'); recalc(); renderRevision(); toast(s + ' → ' + e.target.value, 'ok'); });
 $('#mSex').addEventListener('change', e => { const d = e.target.dataset.sx; if (d == null) return; U().sexoFix[d] = e.target.value; recalc(); renderRevision(); });
 function renderEventos() {
+  soltarFoco($('#mEv'));
   const X = U(); const emps = ['CIA'].concat(X.model.filas.map(f => f.nombre).filter(n => !M.esTitular(n)));
   const el = $('#mEv');
   if (!X.eventos.length) { el.innerHTML = '<p class="small muted" style="margin:0">' + (MS.sh.ce ? 'Sin accidentes ni incidentes en Safety HOC para ' + M.mesCap(MS.mes) + '.' : 'Sin ConsultaEvento cargado.') + ' Si hubo alguno, agrégalo.</p>'; return; }
@@ -674,7 +679,7 @@ function renderInsp() {
     '<div class="tscroll" style="max-height:340px"><table class="tbl tsm"><thead><tr><th>Inspección</th><th>Observación</th><th>Estado</th><th>Clase</th></tr></thead><tbody>' +
     X.inspObs.map(o => { const c = X.clases[o.id] || 'B'; return '<tr><td><b>' + esc(o.codigo.replace(/^.*-(\d+)$/, '$1')) + '</b><br><small>' + esc(o.area) + '</small></td><td><small>' + o.n + '. ' + esc(o.texto.slice(0, 160)) + '</small></td><td>' + (o.cerrada ? '<span class="tag tag-ok">levantada</span>' : '<span class="tag tag-warn">en proceso</span>') + '</td><td><div class="seg segs" role="group">' +
       ['A', 'M', 'B'].map(k => '<button data-cl="' + esc(o.id) + '" data-v="' + k + '" class="' + (c === k ? 'on' : '') + '">' + k + '</button>').join('') + '</div></td></tr>'; }).join('') + '</tbody></table></div>' : '';
-  $('#mIns').innerHTML = '<div class="g3">' + f('realizadas', 'Inspecciones realizadas') + f('observaciones', 'N° de observaciones') + '<div></div>' + f('A', 'Clase A') + f('M', 'Clase M') + f('B', 'Clase B') + f('levA', 'A levantadas') + f('levM', 'M levantadas') + f('levB', 'B levantadas') + f('procA', 'A en proceso') + f('procM', 'M en proceso') + f('procB', 'B en proceso') + '</div>' + tabla;
+  soltarFoco($('#mIns')); $('#mIns').innerHTML = '<div class="g3">' + f('realizadas', 'Inspecciones realizadas') + f('observaciones', 'N° de observaciones') + '<div></div>' + f('A', 'Clase A') + f('M', 'Clase M') + f('B', 'Clase B') + f('levA', 'A levantadas') + f('levM', 'M levantadas') + f('levB', 'B levantadas') + f('procA', 'A en proceso') + f('procM', 'M en proceso') + f('procB', 'B en proceso') + '</div>' + tabla;
 }
 $('#mIns').addEventListener('click', e => {
   const X = U(); const b = e.target.closest('[data-cl],[data-todas]'); if (!b) return;
@@ -684,7 +689,7 @@ $('#mIns').addEventListener('click', e => {
 $('#mIns').addEventListener('input', e => { const k = e.target.dataset.in; if (!k) return; U().insp[k] = +e.target.value || 0; });
 function renderCPI() {
   const c = MS.cpi; $('#mCpiInfo').textContent = (c.fuente || 'sin datos') + ' · común a las dos unidades';
-  $('#mCpi').innerHTML = '<div class="tscroll"><table class="tbl tsm"><thead><tr><th>Área</th><th class="n">I</th><th class="n">II</th><th class="n">III</th><th class="n">IV</th><th class="n">Total</th><th class="n">Población</th></tr></thead><tbody>' +
+  soltarFoco($('#mCpi')); $('#mCpi').innerHTML = '<div class="tscroll"><table class="tbl tsm"><thead><tr><th>Área</th><th class="n">I</th><th class="n">II</th><th class="n">III</th><th class="n">IV</th><th class="n">Total</th><th class="n">Población</th></tr></thead><tbody>' +
     M.CPI_AREAS.map(([n], i) => { const a = c.areas[i]; return '<tr><td>' + esc(n) + '</td>' + [0, 1, 2, 3].map(q => '<td class="n"><input class="numi" type="number" step="0.01" data-cpi="' + i + ':' + q + '" value="' + (a ? +(+a[q]).toFixed(4) : '') + '"></td>').join('') + '<td class="n"><b>' + (a ? a.reduce((s, x) => s + (+x || 0), 0).toFixed(2) : '—') + '</b></td><td class="n">' + (c.poblacion[i] || 0) + '</td></tr>'; }).join('') +
     '<tr class="tot"><td>PALLANCATA / SELENE</td><td colspan="4"></td><td class="n">' + (c.calc != null ? c.calc.toFixed(2) : '—') + '</td><td class="n">' + c.poblacion.reduce((s, x) => s + (+x || 0), 0) + '</td></tr></tbody></table></div>' +
     '<div class="row" style="margin-top:10px"><label class="small" for="cpiMan" style="margin:0">Resultado a usar (%)</label><input id="cpiMan" type="number" step="0.01" class="inp sm" style="width:120px" value="' + (c.resultado != null ? c.resultado.toFixed(2) : '') + '"><span class="small muted">ponderado por la población del CPI consolidado (se edita en Configuración)</span></div>';
@@ -706,8 +711,8 @@ function renderTextos() {
   const X = U(), t = X.textos, D = DEFAULTS[MS.unidad];
   $('#tFirm').value = t.firmante; $('#tCargo').value = t.cargo; $('#tCpiTxt').value = MS.cpi.resultado != null ? MS.cpi.resultado.toFixed(2) : '';
   ['dap', 'dapA', 'eo', 'eoA'].forEach(k => { const el = $('#t' + k[0].toUpperCase() + k.slice(1)); el.value = t[k] || 0; el.oninput = e => { t[k] = +e.target.value || 0; }; });
-  $('#tFirm').oninput = e => { t.firmante = e.target.value; cfg.mensual.firmante = e.target.value; guardar('mensual'); };
-  $('#tCargo').oninput = e => { t.cargo = e.target.value; cfg.mensual.cargo = e.target.value; guardar('mensual'); };
+  $('#tFirm').oninput = e => { t.firmante = e.target.value; firma(MS.unidad).nombre = e.target.value; guardar('mensual'); };
+  $('#tCargo').oninput = e => { t.cargo = e.target.value; firma(MS.unidad).cargo = e.target.value; guardar('mensual'); };
   $('#tCpiTxt').onchange = e => { MS.cpi.manual = e.target.value === '' ? null : +e.target.value; recalcCPI(); };
   const V = t.valores;
   const val = (k, l) => k in V ? '<div><label class="small" for="v_' + k + '">' + l + '</label><input class="inp sm" id="v_' + k + '" data-v="' + k + '" value="' + esc(V[k]) + '"></div>' : '';
@@ -729,7 +734,7 @@ function renderTextos() {
   }
   h += '<div class="card"><h3 class="ttl">Textos con viñetas <small>una línea = una viñeta · se guardan para el mes siguiente</small></h3><div class="cols2">' +
     D.grupos.map(g => '<div class="grp"><h4>' + esc(g.titulo) + '</h4><textarea class="ta" data-g="' + g.id + '" aria-label="' + esc(g.titulo) + '">' + esc((t.grupos[g.id] || []).join('\n')) + '</textarea></div>').join('') + '</div></div>';
-  $('#mTextos').innerHTML = h;
+  soltarFoco($('#mTextos')); $('#mTextos').innerHTML = h;
   editor($('#tLecc'), t.lecc, [{ k: 'evento', l: 'Evento', c: 'w2' }, { k: 'impl', l: 'Implementados' }, { k: 'proc', l: 'En proceso' }, { k: 'total', l: 'Total' }], { titulo: 'Evento' });
   editor($('#tAud'), t.aud, [{ k: 'auditoria', l: 'Auditoría (fecha)', t: 'textarea', c: 'wf' }, { k: 'pend', l: 'Pendientes' }, { k: 'impl', l: 'Implementadas' }, { k: 'total', l: 'Total' }], { titulo: 'Auditoría' });
 }
