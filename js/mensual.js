@@ -442,8 +442,9 @@ function inspeccionesMes(inpRows, igeRows, unidadId, year, month, opts) {
 }
 /* conteos por clase a partir de la clasificación de cada observación ({id: 'A'|'M'|'B'}) */
 function conteoClases(obsLista, clases) {
-  const r = { A: 0, M: 0, B: 0, levA: 0, levM: 0, levB: 0, procA: 0, procM: 0, procB: 0 };
-  for (const o of obsLista) { if (o.repetida) continue; const c = (clases && clases[o.id]) || o.auto || 'B'; r[c]++; if (o.cerrada) r['lev' + c]++; else r['proc' + c]++; }
+  const r = { A: 0, M: 0, B: 0, levA: 0, levM: 0, levB: 0, procA: 0, procM: 0, procB: 0, sinClase: 0 };
+  // el nivel de riesgo se elige a mano: las que aún no lo tienen no entran en A/M/B
+  for (const o of obsLista) { if (o.repetida) continue; const c = clases && clases[o.id]; if (!c) { r.sinClase++; continue; } r[c]++; if (o.cerrada) r['lev' + c]++; else r['proc' + c]++; }
   return r;
 }
 /* incidentes/accidentes del año hasta el mes, por clase (para cruzar con los acumulados) */
