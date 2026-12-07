@@ -303,7 +303,7 @@ let DEFAULTS = null;
 $('#mMes').innerHTML = M.MESES.map((m, i) => '<option value="' + (i + 1) + '">' + M.mesCap(i + 1) + '</option>').join('');
 $('#mMes').value = MS.mes; $('#mAnio').value = MS.anio;
 const reiniciarCalculo = () => { for (const u of UNI) Object.assign(U(u), { eventos: null, textos: null, model: null, guardado: null, anexo30: [] }); MS.listo = false; };
-$('#mMes').onchange = e => { MS.mes = +e.target.value; reiniciarCalculo(); invalidar(); };
+$('#mMes').onchange = e => { MS.mes = +e.target.value; reiniciarCalculo(); invalidar(); renderSlotsM(); };
 $('#mAnio').onchange = e => { MS.anio = +e.target.value; reiniciarCalculo(); invalidar(); };
 $$('#mUni button').forEach(b => b.onclick = () => { MS.unidad = b.dataset.u; $$('#mUni button').forEach(x => x.classList.toggle('on', x === b)); const s = +($$('#mSteps button.on')[0] || { dataset: { s: 1 } }).dataset.s; paso(s); hero(); });
 function invalidar() { MS.listo = false; for (const u of UNI) U(u).model = null; renderSlotsM(); paso(1); hero(); }
@@ -348,17 +348,21 @@ function mesDe(texto) {
   const k = key(texto); const m = /(ENERO|FEBRERO|MARZO|ABRIL|MAYO|JUNIO|JULIO|AGOSTO|SETIEMBRE|SEPTIEMBRE|OCTUBRE|NOVIEMBRE|DICIEMBRE)[^0-9]{0,6}(20\d\d)?/.exec(k);
   if (!m) return null; return { mes: m[1] === 'SEPTIEMBRE' ? 9 : M.MESES.indexOf(m[1]) + 1, anio: m[2] ? +m[2] : null };
 }
-async function mAddFiles(list) {
+let colaM = Promise.resolve();
+function mAddFiles(list) { colaM = colaM.then(() => mAddFiles_(list)).catch(e => console.error(e)); return colaM; }
+async function mAddFiles_(list) {
   const bad = [], usados = []; const st = $('#mSlots');
   st.insertAdjacentHTML('afterbegin', '<div class="slot" id="mLoading"><span class="spin"></span><div><b>Leyendo ' + list.length + ' archivo(s)…</b><small>los CPI de área pesan varios MB: puede tardar unos segundos</small></div></div>');
-  let fechaFL = null;
+  let fechaFL = null; let iF = 0;
   for (const f of list) {
+    iF++; const ld = $('#mLoading b'); if (ld) ld.textContent = 'Leyendo ' + iF + ' de ' + list.length + ': ' + f.name;
+    await new Promise(r => setTimeout(r, 0));
     try {
       const n = f.name; const ext = n.split('.').pop().toLowerCase();
       if (/^~\$|^\./.test(n) || !['xls', 'xlsx', 'xlsm', 'docx', 'pptx', 'jpg', 'jpeg', 'png'].includes(ext)) continue;
       if (/^(1\.-|2\.-)\s*INF\./i.test(key(n))) continue;   // informes finales de ejemplo: no son entradas
       if (['jpg', 'jpeg', 'png'].includes(ext)) { U().files.fotos.push(await comprimir(f, 1600)); usados.push(n); continue; }
-      const buf = new Uint8Array(await f.arrayBuffer());
+      let buf; try { buf = new Uint8Array(await f.arrayBuffer()); } catch (e) { bad.push(n + ' (no se pudo leer: si está abierto en Excel, ciérralo y súbelo de nuevo)'); continue; }
       if (ext === 'docx') { MS.sh.salud = { name: n, data: await leerSalud(buf) }; for (const u of UNI) U(u).textos = null; usados.push(n); continue; }
       if (ext === 'pptx') { const sl = PPT.leerPPT(buf); MS.sh.ppt = { name: n, slides: sl, higiene: PPT.tablasHigiene(sl) }; usados.push(n); continue; }
       const names = XLSX.read(buf, { type: 'array', bookSheets: true }).SheetNames; const K = names.map(key);
@@ -372,11 +376,15 @@ async function mAddFiles(list) {
       if (K.some(s => s === 'RESUMEN') && K.some(s => M.MESES.includes(s) || s === 'SEPTIEMBRE')) { MS.sh.cpiFinal = { name: n, buf, wb: XLSX.read(buf, { type: 'array' }) }; usados.push(n); continue; }
       const wb1 = XLSX.read(buf, { type: 'array', sheets: 0, sheetRows: 40 });
       const flat = key(XLSX.utils.sheet_to_json(wb1.Sheets[wb1.SheetNames[0]], { header: 1, defval: '' }).slice(0, 15).map(r => r.join(' ')).join(' '));
-      if (/AREA\/EC/.test(flat)) {
-        const hr = names.find(x => M.MESES.includes(key(x)) || key(x) === 'SEPTIEMBRE');
-        const wbx = XLSX.read(buf, { type: 'array', sheets: hr ? [names[0], hr] : [names[0]] });
+      if (M.esCpiArea(flat) || (/\bCPI\b/.test(key(n)) && !/COF-|PALLANCATA|SELENE/.test(key(n)))) {
+        const hr = M.hojaMesCpi(names, MS.mes);
+        const wbx = XLSX.read(buf, { type: 'array', sheets: hr ? [names[0], hr] : undefined });
         const c = M.leerCpiArea(XLSX, wbx, wb1);
-        MS.sh.cpiAreas = MS.sh.cpiAreas.filter(x => M.areaCpiIdx(x.area) !== M.areaCpiIdx(c.area)); MS.sh.cpiAreas.push(Object.assign(c, { name: n })); usados.push(n); continue;
+        if (!c.v.some(x => typeof x === 'number') && !M.esCpiArea(flat)) { bad.push(n + ' (parece un CPI pero no tiene los puntajes I–IV)'); continue; }
+        let ix = M.areaCpiIdx(c.area); if (ix < 0) ix = M.areaCpiIdx(M.areaDeNombre(n));
+        if (!c.area) c.area = M.areaDeNombre(n);
+        c.ix = ix; c.name = n; c.mesN = M.mesDeTexto(c.mes) || M.mesDeTexto(c.hoja) || (mesDe(n) || {}).mes || 0;
+        MS.sh.cpiAreas = MS.sh.cpiAreas.filter(x => x.name !== n && (ix < 0 || x.ix !== ix)); MS.sh.cpiAreas.push(c); usados.push(n); continue;
       }
       if (/INSPECCIONES Y OBSERVACIONES/.test(key(XLSX.utils.sheet_to_csv(XLSX.read(buf, { type: 'array' }).Sheets[names[0]])))) { const u = unidadDe(n) || unidadDe(XLSX.utils.sheet_to_csv(XLSX.read(buf, { type: 'array' }).Sheets[names[0]]).slice(0, 200)); if (!u) { bad.push(n); continue; } U(u).files.indic = { name: n, buf }; usados.push(n); continue; }
       const full = XLSX.read(buf, { type: 'array' }); const rows = XLSX.utils.sheet_to_json(full.Sheets[full.SheetNames[0]], { defval: '', raw: true });
@@ -393,18 +401,48 @@ async function mAddFiles(list) {
   MS.listo = false; for (const u of UNI) U(u).model = null;
   renderSlotsM(); hero();
   if (usados.length) toast(usados.length + ' archivo(s) reconocidos', 'ok');
-  if (bad.length) toast('No se reconoció: ' + bad.join(', '), 'err');
+  MS.noReco = bad; renderSlotsM();
+  if (bad.length) toast(bad.length + ' archivo(s) no reconocidos: mira la lista abajo', 'err');
 }
 function slot(k, n, d, ok, id, req) { return '<div class="slot' + (ok ? ' ok' : '') + '"><span class="av">' + (ok ? '✓' : k) + '</span><div><b>' + n + (req && !ok ? ' <span class="tag tag-gold">obligatorio</span>' : '') + '</b><small>' + d + '</small></div>' + (ok && id ? '<button class="xbtn x" data-unset="' + id + '" aria-label="Quitar">✕</button>' : '') + '</div>'; }
+function cpiGrid() {
+  const sh = MS.sh; const porIx = {}; sh.cpiAreas.forEach(c => { if (c.ix >= 0) porIx[c.ix] = c; });
+  const fila = (nombre, c, extra) => {
+    const tot = c ? c.v.reduce((s, x) => s + (+x || 0), 0) : null; const om = c && c.mesN && c.mesN !== MS.mes;
+    return '<div class="cpirow' + (c ? ' ok' : '') + '"><span class="av">' + (c ? '✓' : '·') + '</span>' +
+      '<div class="nm"><b>' + esc(nombre) + '</b>' + (c ? '<small title="' + esc(c.name) + '">' + esc(c.name) + '</small>' : '<small class="falta">falta subir este CPI</small>') + '</div>' +
+      (c ? '<span class="tag ' + (om ? 'tag-warn' : 'tag-ok') + '">' + esc(c.mesN ? M.mesCap(c.mesN) : (c.mes || '¿mes?')) + '</span><span class="n">' + (tot == null ? '—' : tot.toFixed(2) + '%') + '</span><button class="xbtn x" data-unset="cpi:' + esc(c.name) + '" aria-label="Quitar">✕</button>' + (extra || '') : '') + '</div>';
+  };
+  const opts = sel => '<option value="-1">¿A qué área corresponde?</option>' + M.CPI_AREAS.map(([n], i) => '<option value="' + i + '"' + (i === sel ? ' selected' : '') + '>' + esc(n) + '</option>').join('');
+  const otros = sh.cpiAreas.filter(c => !(c.ix >= 0) || !M.CPI_REQ.includes(c.ix));
+  return '<div class="cpigrid">' + M.CPI_REQ.map(i => fila(M.CPI_AREAS[i][0], porIx[i])).join('') +
+    otros.map(c => c.ix >= 0 ? fila(M.CPI_AREAS[c.ix][0] + ' (no suma)', c) : fila('Área no reconocida: ' + (c.area || '?'), c, '<select class="inp sm" data-cpiname="' + esc(c.name) + '">' + opts(c.ix) + '</select>')).join('') + '</div>';
+}
+function cargadosHTML() {
+  const P = U('PALLANCATA').files, S = U('SELENE').files, sh = MS.sh, L = [];
+  const add = (q, n) => n && L.push([q, n]);
+  add('Fuerza laboral Pallancata', P.fl && P.fl.name); add('Fuerza laboral Selene', S.fl && S.fl.name);
+  sh.cpiAreas.forEach(c => add('CPI ' + (c.ix >= 0 ? M.CPI_AREAS[c.ix][0] : 'sin área'), c.name));
+  (sh.inp ? sh.inp.names : []).forEach(n => add('Inspecciones (INP)', n)); add('ConsultaEvento', sh.ce && sh.ce.name);
+  add('Salud (Word)', sh.salud && sh.salud.name); add('Salud (PPT)', sh.ppt && sh.ppt.name);
+  add('Anexos anteriores Pallancata', P.anexos && P.anexos.name); add('Anexos anteriores Selene', S.anexos && S.anexos.name);
+  add('Indicadores anteriores Pallancata', P.indic && P.indic.name); add('Indicadores anteriores Selene', S.indic && S.indic.name);
+  add('CPI consolidado anterior', sh.cpiFinal && sh.cpiFinal.name);
+  const fotos = UNI.reduce((s, u) => s + U(u).files.fotos.length, 0); if (fotos) L.push(['Fotos', fotos + ' imagen(es)']);
+  const bad = MS.noReco || [];
+  if (!L.length && !bad.length) return '';
+  return '<div class="sgrp cargados full"><h4>📄 Documentos cargados (' + L.length + ')</h4><table class="tbl small"><tbody>' + L.map(([q, n]) => '<tr><td>' + esc(q) + '</td><td>' + esc(n) + '</td></tr>').join('') + '</tbody></table>' +
+    (bad.length ? '<div class="warnbox" style="margin-top:8px"><b>No reconocidos (' + bad.length + ')</b><ul>' + bad.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul></div>' : '') + '</div>';
+}
 function renderSlotsM() {
   const P = U('PALLANCATA').files, S = U('SELENE').files, sh = MS.sh;
-  const nA = sh.cpiAreas.length;
-  const g = (t, items) => '<div class="sgrp"><h4>' + t + '</h4>' + items.join('') + '</div>';
+  const okIx = new Set(sh.cpiAreas.filter(c => c.ix >= 0).map(c => c.ix)); const nA = M.CPI_REQ.filter(i => okIx.has(i)).length;
+  const g = (t, items, cls) => '<div class="sgrp' + (cls ? ' ' + cls : '') + '"><h4>' + t + '</h4>' + items.join('') + '</div>';
   $('#mSlots').innerHTML =
     g('📁 ANEXOS MEM · fuerza laboral', [
       slot('PAL', 'Fuerza laboral Pallancata', P.fl ? esc(P.fl.name) : 'Hojas: CIA, HC EECC, visitas y eventuales', !!P.fl, 'PALLANCATA:fl', true),
       slot('SEL', 'Fuerza laboral Selene', S.fl ? esc(S.fl.name) : 'Hojas: CIA, HC EECC, visitas y eventuales', !!S.fl, 'SELENE:fl', true)]) +
-    g('📁 CPI · CPIs del mes', [slot('CPI', 'CPI de las áreas', nA ? nA + ' de 10 áreas: ' + esc(sh.cpiAreas.map(c => c.area).join(', ')) : 'Los 10 archivos "CPI - ÁREA - MES"', nA >= 10, nA ? 'sh:cpiAreas' : '', true)]) +
+    g('📁 CPI · CPIs del mes <span class="tag ' + (nA >= 10 ? 'tag-ok' : 'tag-warn') + '">' + nA + ' de 10</span>' + (sh.cpiAreas.length ? ' <button class="linkbtn" data-unset="sh:cpiAreas">quitar todos</button>' : ''), [cpiGrid()], 'full') +
     g('📁 INDICADORES · Safety HOC', [slot('INP', 'Inspecciones (INPListaExcel)', sh.inp ? esc(sh.inp.names.join(', ')) + ' · ' + nf(sh.inp.rows.length) + ' inspecciones' : 'Exportación de inspecciones de Safety HOC', !!sh.inp, 'sh:inp', true),
       slot('CE', 'ConsultaEvento del año', sh.ce ? esc(sh.ce.name) + ' · ' + nf(sh.ce.rows.length) + ' registros' : 'Todo el año: accidentes e incidentes del mes y control de acumulados', !!sh.ce, 'sh:ce', true)]) +
     g('📁 Informe de salud e higiene', [
@@ -414,12 +452,17 @@ function renderSlotsM() {
       slot('A', 'Anexos del mes anterior', [P.anexos && 'Pallancata', S.anexos && 'Selene'].filter(Boolean).join(' · ') || 'Para los acumulados del año. Si no, Supabase o la plantilla', !!(P.anexos || S.anexos)),
       slot('IND', 'Indicadores del mes anterior', [P.indic && 'Pallancata', S.indic && 'Selene'].filter(Boolean).join(' · ') || 'Si no, Supabase o la plantilla', !!(P.indic || S.indic)),
       slot('COF', 'CPI consolidado anterior', sh.cpiFinal ? esc(sh.cpiFinal.name) : 'Trae el historial de CPI del año', !!sh.cpiFinal, 'sh:cpiFinal')]);
+  $('#mSlots').insertAdjacentHTML('beforeend', cargadosHTML());
   const falta = []; if (!P.fl) falta.push('fuerza laboral de Pallancata'); if (!S.fl) falta.push('fuerza laboral de Selene'); if (nA < 10) falta.push((10 - nA) + ' CPI de área'); if (!sh.inp) falta.push('INPListaExcel'); if (!sh.ce) falta.push('ConsultaEvento del año'); if (!sh.salud) falta.push('informe de salud (Word)'); if (!sh.ppt) falta.push('PPT de salud e higiene');
   $('#mGo1').disabled = falta.length > 0;
   $('#mGoIgual').classList.toggle('hide', !falta.length || !(P.fl || S.fl));
+  if (nA < 10) falta.splice(falta.findIndex(x => /CPI de área/.test(x)), 1, 'CPI de ' + M.CPI_REQ.filter(i => !okIx.has(i)).map(i => M.CPI_AREAS[i][0]).join(', '));
   $('#mFalta').innerHTML = falta.length ? '<span style="color:var(--bad)">Falta: ' + esc(falta.join(' · ')) + '</span>' : '<span style="color:var(--ok)">✓ Están todos los documentos obligatorios.</span>';
 }
+$('#mSlots').addEventListener('change', e => { const t = e.target; if (t.dataset.cpiname == null) return; const c = MS.sh.cpiAreas.find(x => x.name === t.dataset.cpiname); if (!c) return;
+  const ix = +t.value; MS.sh.cpiAreas = MS.sh.cpiAreas.filter(x => x === c || x.ix !== ix); c.ix = ix; MS.listo = false; renderSlotsM(); });
 $('#mSlots').addEventListener('click', e => { const k = e.target.dataset.unset; if (!k) return; const [a, b] = k.split(':');
+  if (a === 'cpi') { MS.sh.cpiAreas = MS.sh.cpiAreas.filter(x => x.name !== b); MS.listo = false; renderSlotsM(); return; }
   if (a === 'sh') { if (b === 'cpiAreas') MS.sh.cpiAreas = []; else delete MS.sh[b]; if (b === 'ce') for (const u of UNI) U(u).eventos = null; if (b === 'salud') for (const u of UNI) U(u).textos = null; }
   else delete U(a).files[b];
   MS.listo = false; renderSlotsM(); });
@@ -513,7 +556,7 @@ function prepararCPI() {
       const a = XLSX.utils.sheet_to_json(wb.Sheets[sh], { header: 1, defval: '' }); const orden = ['MANTENIMIENTO', 'MEDIO AMBIENTE', 'GESTIÓN HUMANA', 'LOGISTICA', 'PLAN/INFRA', 'PROYECTOS', 'SEG. CIVIL', 'SALUD E HIGIENE', 'GESTIÓN SOCIAL', 'GEOLOGÍA BF', 'TECNOLOGÍA'];
       orden.forEach((nm, j) => { const v = [27, 28, 29, 30].map(r => +((a[r] || [])[6 + j]) || 0); const i = M.CPI_AREAS.findIndex(x => x[0] === nm); if (v.some(x => x)) areas[i] = v; }); fuente = 'CPI consolidado'; }
   }
-  if (MS.sh.cpiAreas.length) { for (const c of MS.sh.cpiAreas) { const i = M.areaCpiIdx(c.area); if (i >= 0) areas[i] = c.v.map(v => +v || 0); } fuente = (fuente ? fuente + ' + ' : '') + MS.sh.cpiAreas.length + ' CPI de área'; }
+  if (MS.sh.cpiAreas.length) { for (const c of MS.sh.cpiAreas) { const i = c.ix != null ? c.ix : M.areaCpiIdx(c.area); if (i >= 0) areas[i] = c.v.map(v => +v || 0); } fuente = (fuente ? fuente + ' + ' : '') + MS.sh.cpiAreas.length + ' CPI de área'; }
   for (const u of UNI) for (let m = 1; m < MS.mes; m++) { const h = U(u).hist[m]; if (h && h.cpi && h.cpi.resultado != null) meses[m - 1] = h.cpi.resultado; }
   const prevManual = MS.cpi && MS.cpi.manual;
   MS.cpi = { areas, poblacion: pob, pobArchivo, meses, fuente, manual: prevManual != null ? prevManual : null };
@@ -564,7 +607,7 @@ function renderRevision() {
   if (MS.cpi && MS.cpi.resultado == null) w.push('No hay CPI de áreas para este mes: carga los CPI o escribe el resultado a mano.');
   if (!MS.sh.ce) w.push('Falta el ConsultaEvento del año: los accidentes e incidentes del mes no se cargaron.');
   if (!MS.sh.inp) w.push('Sin INPListaExcel: las inspecciones quedan en cero (puedes escribirlas a mano).');
-  const otroMes = MS.sh.cpiAreas.filter(c => { const k = key(c.mes || ''); const mi = M.MESES.findIndex(x => k.includes(x)); return mi >= 0 && mi + 1 !== MS.mes; });
+  const otroMes = MS.sh.cpiAreas.filter(c => c.mesN && c.mesN !== MS.mes);
   if (otroMes.length) w.push('CPI de otro mes: ' + otroMes.map(c => c.area + ' (' + c.mes + ')').join(', ') + '. Carga los CPI de ' + M.mesCap(MS.mes) + '.');
   const ev = X.eventos.filter(e => e.clase === 'ATP' && !e.dias); if (ev.length) w.push(ev.length + ' accidente(s) con tiempo perdido sin días perdidos: escríbelos para el índice de severidad.');
   $('#mWarn').innerHTML = '<div class="okbox"><b>' + esc(M.UNIDADES[MS.unidad].nombre) + ' · acumulados del año</b>Tomados de: ' + esc(X.previoFuente) + '</div>' + (info.length ? '<div class="okbox"><b>Sexo asignado por el nombre</b>' + esc(info.join(' ')) + ' Puedes cambiarlo abajo si alguno no corresponde.</div>' : '') + (w.length ? '<div class="warnbox"><b>Revisa antes de descargar</b><ul>' + w.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul></div>' : '');

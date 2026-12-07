@@ -344,11 +344,23 @@ function hojaResumenCpi(wb) {
   return wb.SheetNames.find(n => { const a = aoaOf(XLSX_(), wb.Sheets[n]).slice(0, 4).map(r => r.join(' ')).join(' '); return /PUNTACION POR AREAS|PUNTUACION POR AREAS/.test(key(a)); });
 }
 let _X = null; const XLSX_ = () => _X;
+const RX_AREA = /^AREA\s*\/?\s*(E\.?\s*C|EE\.?\s*CC|EMPRESA)/;
+// ¿el texto de las primeras filas es de un CPI de área? (etiqueta AREA/EC, o el bloque I. CUMPLIMIENTO … IV. REVISIÓN)
+function esCpiArea(flat) { const k = key(flat); return /AREA\s*\/\s*(E\.?\s*C|EE\.?\s*CC)/.test(k) || (/I\.\s*CUMPLIMIENTO/.test(k) && /II\.\s*SEGUIMIENTO/.test(k)); }
+// área a partir del nombre del archivo: "5. CPI - MANTENIMIENTO - OCTUBRE (1).xlsx" -> MANTENIMIENTO
+function areaDeNombre(n) { let k = key(String(n).replace(/\.[a-z0-9]+$/i, '')); k = k.replace(/\(\d+\)/g, ' ').replace(/^\s*\d+\s*[.\-)]*\s*/, ' ').replace(/\bCPI\b/g, ' ').replace(/\b20\d\d\b/g, ' ');
+  for (const m of MESES.concat(['SEPTIEMBRE'])) k = k.replace(new RegExp('\\b' + m + '\\b', 'g'), ' ');
+  return clean(k.replace(/[-_.]+/g, ' ')); }
+const MES_ABR = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SET', 'OCT', 'NOV', 'DIC'];
+// número de mes (1-12) de un nombre de hoja o texto ("NOVIEMBRE", "NOV 2026", "SEPTIEMBRE"), o 0
+function mesDeTexto(t) { const k = key(t); if (/SEPTIEMBRE|^SEP\b/.test(k)) return 9; let i = MESES.findIndex(m => k.startsWith(m)); if (i >= 0) return i + 1; i = MES_ABR.findIndex(m => new RegExp('^' + m + '\\b|^' + m + '[ .\\-_]').test(k)); return i + 1; }
+// hoja del mes en un libro de CPI de área (prefiere el mes pedido)
+function hojaMesCpi(names, mes) { const c = names.filter(n => mesDeTexto(n) > 0); return c.find(n => mesDeTexto(n) === mes) || c[c.length - 1] || null; }
 function leerCpiArea(XLSX, wb, wbFirst) {
   _X = XLSX;
   const w1 = wbFirst || wb; const a1 = aoaOf(XLSX, w1.Sheets[w1.SheetNames[0]]);
   let area = '', mes = '';
-  for (const r of a1.slice(0, 12)) for (const c of r) { const k = key(c); if (k.startsWith('AREA/EC')) area = clean(String(c).split(':').slice(1).join(':')); if (k.startsWith('FECHA:')) mes = clean(String(c).split(':')[1]); }
+  for (const r of a1.slice(0, 15)) for (const c of r) { const k = key(c); if (RX_AREA.test(k) && !area) area = clean(String(c).split(':').slice(1).join(':')); if (/^FECHA\s*:/.test(k) && !mes) mes = clean(String(c).split(':').slice(1).join(':')); }
   const find = (a, re, P) => { for (let i = 0; i < a.length; i++) if (re.test(key(a[i][0]) + ' ' + key(a[i][1]))) { for (let j = i; j < i + 4 && j < a.length; j++) if (typeof a[j][P] === 'number') return a[j][P]; } return null; };
   const RX = [/I\. CUMPLIMIENTO/, /II\. SEGUIMIENTO/, /III\. ENTREVISTAS/, /IV\. REVISION/];
   let v = RX.map(re => find(a1, new RegExp('^' + re.source), 15)), poblacion = null, combinado = false, partes = [];
@@ -370,7 +382,8 @@ function leerCpiArea(XLSX, wb, wbFirst) {
   return { area, mes, v, total: v.reduce((s, x) => s + (+x || 0), 0), poblacion, combinado, partes, hoja: hr || '' };
 }
 const CPI_AREAS = [['MANTENIMIENTO', /MANTEN/], ['MEDIO AMBIENTE', /MEDIO AMB/], ['GESTIÓN HUMANA', /GESTION HUMANA|GEST\. HUMANA|RECURSOS HUMANOS/], ['LOGISTICA', /LOGIST/], ['PLAN/INFRA', /PLANEAM|INFRAEST/], ['PROYECTOS', /PROYECT/], ['SEG. CIVIL', /SEGURIDAD CIVIL|SEG\. CIVIL|SSCC/], ['SALUD E HIGIENE', /SALUD/], ['GESTIÓN SOCIAL', /GESTION SOCIAL|RELAC/], ['GEOLOGÍA BF', /GEOLOG/], ['TECNOLOGÍA', /TECNOLOG/]];
-function areaCpiIdx(area) { const k = key(area); return CPI_AREAS.findIndex(([, re]) => re.test(k)); }
+function areaCpiIdx(area) { const k = key(area); if (!k) return -1; const i = CPI_AREAS.findIndex(([, re]) => re.test(k)); if (i >= 0) return i; if (/\bSSCC\b|SS\.?CC|SEG\.? CIVIL/.test(k)) return 6; if (/MANTTO|MITTA/.test(k)) return 0; if (/RRHH|RR\.?HH|EPICA/.test(k)) return 2; if (/MMAA|AMBIPAR/.test(k)) return 1; if (/\bTI\b|SISTEMAS/.test(k)) return 10; if (/HIGIENE|MEDIC/.test(k)) return 7; if (/COMUNIDAD|SOCIAL/.test(k)) return 8; return -1; }
+const CPI_REQ = CPI_AREAS.map((_, i) => i).filter(i => CPI_AREAS[i][0] !== 'GEOLOGÍA BF');
 function cpiPonderado(areas, poblacion) {
   // areas: array alineado a CPI_AREAS con total (o null); poblacion: array alineado
   let tot = 0, pt = 0;
@@ -445,6 +458,6 @@ function construirMes(unidadId, year, month, ent, cfg) {
 }
 
 const api = { RUCS, EXCLUIR_VISITAS, MESES, mesNom, mesCap, diasMes, UNIDADES, TITULAR, CLASES, CPI_AREAS, COLS16, key, clean, num, parseD, deptoDe, clasificar, score, matchEmpresa, esTitular,
-  leerFuerzaLaboral, anexoA, horasHombre, leerAnexosPrevios, eventosMes, eventosAnio, inspecciones, conteoClases, leerCpiArea, leerCpiFinal, areaCpiIdx, cpiPonderado, totales28, construirMes, aoaOf, findSheet };
+  leerFuerzaLaboral, anexoA, horasHombre, leerAnexosPrevios, eventosMes, eventosAnio, inspecciones, conteoClases, leerCpiArea, leerCpiFinal, areaCpiIdx, esCpiArea, areaDeNombre, mesDeTexto, hojaMesCpi, CPI_REQ, cpiPonderado, totales28, construirMes, aoaOf, findSheet };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Mensual = api;
 })(typeof window !== 'undefined' ? window : globalThis);
