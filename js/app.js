@@ -1010,6 +1010,7 @@ $('#t-historial').addEventListener('click', async e => {
 });
 
 /* ================= Inicio ================= */
+window.__mensual = { MS, U };   // para pruebas automáticas
 drawAcct(); renderCfg(); renderSlotsM(); renderForm(); sRefresh(); tab('semanal');
 if (SES) cargarCfgRemota();
 })();
